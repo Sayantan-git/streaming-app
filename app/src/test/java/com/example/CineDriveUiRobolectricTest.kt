@@ -10,15 +10,18 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveVideo
 import com.example.ui.ProfilesUiState
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.PlayerEngineController
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ProfileSelectionScreen
@@ -263,5 +266,27 @@ class CineDriveUiRobolectricTest {
         assertTrue(shouldRetryWithSoftwareFfmpeg(audioEx))
         assertTrue(shouldRetryWithSoftwareFfmpeg(mkvEx))
         assertFalse(shouldRetryWithSoftwareFfmpeg(httpEx))
+    }
+
+    @Test
+    fun `auth screen surfaces cancellation error and reveals classic google sign in fallback`() {
+        composeTestRule.setContent {
+            CineDriveTheme {
+                AuthScreen(
+                    onAuthSuccess = {},
+                    signInOverride = {
+                        Result.failure(GetCredentialCancellationException("Activity is cancelled by the user."))
+                    }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("google_sign_in_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("google_sign_in_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("classic_google_sign_in_button").performScrollTo().assertIsDisplayed()
     }
 }

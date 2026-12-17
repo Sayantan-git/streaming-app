@@ -1,6 +1,5 @@
 package com.example.data.auth
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
@@ -12,9 +11,13 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.R
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -60,15 +63,10 @@ object DriveAuthManager {
     private const val TAG = "DriveAuth"
     const val DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 
-    @SuppressLint("DiscouragedApi")
     private fun resolveWebClientId(context: Context): String? {
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId == 0) return null
-        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+        return runCatching {
+            context.getString(R.string.default_web_client_id)
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     suspend fun attemptAutoSignIn(context: Context): Boolean {
@@ -125,7 +123,7 @@ object DriveAuthManager {
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 Result.success(Unit)
             } else {
-                Result.failure(IllegalStateException("Unexpected credential type"))
+                Result.failure(IllegalStateException("Unexpected credential type returned by Google Sign-In."))
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
@@ -134,6 +132,58 @@ object DriveAuthManager {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Google Sign-In failed", e)
+            Result.failure(e)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun createLegacyGoogleSignInIntent(context: Context): Result<Intent> {
+        val activity = context.findActivity()
+            ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity context"))
+        val clientId = resolveWebClientId(context)
+            ?: return Result.failure(
+                IllegalStateException("Google Sign-In configuration missing (google-services.json required)")
+            )
+        return try {
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(clientId)
+                .requestEmail()
+                .build()
+            val client = GoogleSignIn.getClient(activity, gso)
+            runCatching { client.signOut().await() }
+            Result.success(client.signInIntent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to prepare Google Sign-In intent", e)
+            Result.failure(e)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun handleLegacyGoogleSignInResult(intentData: Intent?): Result<Unit> {
+        return try {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(intentData)
+            val account = task.getResult(ApiException::class.java)
+            val idToken = account.idToken
+            if (idToken.isNullOrBlank()) {
+                return Result.failure(IllegalStateException("Google did not return an ID token for this account."))
+            }
+            Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            val detail = when (e.statusCode) {
+                10 -> "Sign-in configuration mismatch (code 10: SHA-1 or OAuth client mismatch)."
+                12500 -> "Google Sign-In failed (code 12500). Ensure this account is allowed and Google Play Services is updated."
+                CommonStatusCodes.CANCELED, 12501 -> "Google Sign-In was cancelled."
+                else -> "Google Sign-In failed (code ${e.statusCode}): ${e.localizedMessage ?: "Unknown error"}"
+            }
+            Log.w(TAG, "Legacy Google Sign-In ApiException code=${e.statusCode}", e)
+            Result.failure(IllegalStateException(detail, e))
+        } catch (e: Exception) {
+            Log.e(TAG, "Legacy Google Sign-In failed", e)
             Result.failure(e)
         }
     }
@@ -193,11 +243,19 @@ object DriveAuthManager {
         }
     }
 
+    @Suppress("DEPRECATION")
     suspend fun signOut(context: Context) {
         withContext(NonCancellable) {
             DriveTokenStore.clear()
             try {
                 CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+                resolveWebClientId(context)?.let { clientId ->
+                    val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                        .requestIdToken(clientId)
+                        .requestEmail()
+                        .build()
+                    GoogleSignIn.getClient(context, gso).signOut().await()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to clear credential state: ${e.message}")
             } finally {

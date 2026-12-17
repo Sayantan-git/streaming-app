@@ -1,24 +1,32 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -28,6 +36,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -63,12 +71,29 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    signInOverride: (suspend () -> Result<Unit>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showClassicFallback by remember { mutableStateOf(false) }
+
+    val legacySignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        scope.launch {
+            val legacyResult = DriveAuthManager.handleLegacyGoogleSignInResult(activityResult.data)
+            isLoading = false
+            legacyResult.fold(
+                onSuccess = { onAuthSuccess() },
+                onFailure = { err ->
+                    errorMessage = err.localizedMessage ?: "Classic Google Sign-In failed."
+                }
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -99,15 +124,20 @@ fun AuthScreen(
                 )
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize()
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
             // Top wordmark header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -140,7 +170,7 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = CardSurface.copy(alpha = 0.8f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder)
+                    border = BorderStroke(1.dp, SubtleBorder)
                 ) {
                     Text(
                         text = "DRIVE STREAM",
@@ -202,10 +232,11 @@ fun AuthScreen(
                     Surface(
                         color = CineRed.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CineRed.copy(alpha = 0.5f)),
+                        border = BorderStroke(1.dp, CineRed.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 14.dp)
+                            .testTag("auth_error_banner")
                     ) {
                         Text(
                             text = errorMessage.orEmpty(),
@@ -221,13 +252,17 @@ fun AuthScreen(
                         isLoading = true
                         errorMessage = null
                         scope.launch {
-                            val result = DriveAuthManager.signInInteractive(context)
+                            val result = signInOverride?.invoke()
+                                ?: DriveAuthManager.signInInteractive(context)
                             isLoading = false
                             result.fold(
                                 onSuccess = { onAuthSuccess() },
                                 onFailure = { err ->
-                                    if (err !is GetCredentialCancellationException) {
-                                        errorMessage = err.localizedMessage ?: "Sign in failed. Please try again."
+                                    showClassicFallback = true
+                                    errorMessage = if (err is GetCredentialCancellationException) {
+                                        "Google Sign-In did not complete after account selection. Try again or use Classic Google Sign-In below."
+                                    } else {
+                                        err.localizedMessage ?: "Sign in failed. Try Classic Google Sign-In below."
                                     }
                                 }
                             )
@@ -266,6 +301,46 @@ fun AuthScreen(
                     }
                 }
 
+                if (showClassicFallback) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            isLoading = true
+                            errorMessage = null
+                            scope.launch {
+                                val intentResult = DriveAuthManager.createLegacyGoogleSignInIntent(context)
+                                intentResult.fold(
+                                    onSuccess = { intent -> legacySignInLauncher.launch(intent) },
+                                    onFailure = { err ->
+                                        isLoading = false
+                                        errorMessage = err.localizedMessage ?: "Unable to launch Classic Google Sign-In."
+                                    }
+                                )
+                            }
+                        },
+                        enabled = !isLoading,
+                        border = BorderStroke(1.dp, SubtleBorder),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("classic_google_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AccountCircle,
+                            contentDescription = null,
+                            tint = CrispWhite,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Use Classic Google Sign-In",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CrispWhite
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "Only read-only Drive access is requested to stream your videos.",
@@ -273,6 +348,7 @@ fun AuthScreen(
                     color = SoftSilver.copy(alpha = 0.75f),
                     textAlign = TextAlign.Center
                 )
+            }
             }
         }
     }
