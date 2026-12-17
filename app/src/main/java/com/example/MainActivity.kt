@@ -88,9 +88,20 @@ import com.example.ui.theme.MutedAsh
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.SoftSilver
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextAlign
+import com.example.ui.theme.CardSurface
+import com.example.ui.theme.SubtleBorder
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -145,6 +156,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CineDriveRoot() {
     val context = LocalContext.current
+    val isFirebaseInitialized = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() || runCatching {
+            FirebaseApp.initializeApp(context) != null
+        }.getOrDefault(false)
+    }
+
+    if (!isFirebaseInitialized) {
+        MissingFirebaseConfigScreen()
+        return
+    }
+
     var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
     var isAttemptingAutoSignIn by remember { mutableStateOf(currentUser == null) }
 
@@ -186,6 +208,43 @@ fun CineDriveRoot() {
             val user = currentUser!!
             key(user.uid) {
                 AuthenticatedCineDriveApp(user = user)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingFirebaseConfigScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBlack)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = CardSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, SubtleBorder),
+            modifier = Modifier.widthIn(max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Firebase Config Missing",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = CrispWhite,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "This APK was built without google-services.json. Add the GOOGLE_SERVICES_JSON secret in GitHub Actions and re-run the build, or install the APK built directly from AI Studio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SoftSilver,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
