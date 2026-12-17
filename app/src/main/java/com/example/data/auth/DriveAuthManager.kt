@@ -1,5 +1,6 @@
 package com.example.data.auth
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
@@ -11,7 +12,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
@@ -60,13 +60,23 @@ object DriveAuthManager {
     private const val TAG = "DriveAuth"
     const val DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 
+    @SuppressLint("DiscouragedApi")
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun attemptAutoSignIn(context: Context): Boolean {
         if (Firebase.auth.currentUser != null) return true
         val activity = context.findActivity() ?: return false
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
-            Log.w(TAG, "Missing default_web_client_id", e)
+        val clientId = resolveWebClientId(context)
+        if (clientId == null) {
+            Log.w(TAG, "Missing default_web_client_id")
             return false
         }
         val credentialManager = CredentialManager.create(context)
@@ -98,11 +108,10 @@ object DriveAuthManager {
     suspend fun signInInteractive(context: Context): Result<Unit> {
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to launch Google Sign-In without an Activity context"))
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
-            return Result.failure(IllegalStateException("Google Sign-In configuration missing"))
-        }
+        val clientId = resolveWebClientId(context)
+            ?: return Result.failure(
+                IllegalStateException("Google Sign-In configuration missing (google-services.json required)")
+            )
         val credentialManager = CredentialManager.create(context)
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
         val request = GetCredentialRequest.Builder()
