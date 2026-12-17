@@ -140,7 +140,7 @@ class DriveRepository(
                 chain.proceed(builder.build())
             }
             return OkHttpClient.Builder()
-                .addInterceptor(authInterceptor)
+                .addNetworkInterceptor(authInterceptor)
                 .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)

@@ -55,7 +55,7 @@ data class DriveVideo(
     val folderName: String? = null
 ) {
     val streamUrl: String
-        get() = "https://www.googleapis.com/drive/v3/files/$id?alt=media"
+        get() = "https://www.googleapis.com/drive/v3/files/$id?alt=media&supportsAllDrives=true&acknowledgeAbuse=true"
 
     val qualityBadge: String
         get() = when {

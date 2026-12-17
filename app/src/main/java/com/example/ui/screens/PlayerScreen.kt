@@ -101,9 +101,12 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.CineDriveApp
+import com.example.data.auth.DriveTokenStore
 import com.example.data.auth.findActivity
 import com.example.data.model.DriveVideo
 import com.example.data.model.formatTimestamp
@@ -170,18 +173,23 @@ fun PlayerScreen(
             .setCache(app.mediaCache)
             .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                25_000, // minBufferMs
-                90_000, // maxBufferMs
+                15_000, // minBufferMs
+                60_000, // maxBufferMs
                 1_500,  // bufferForPlaybackMs (fast initial start)
                 3_000   // bufferForPlaybackAfterRebufferMs
             )
-            .setTargetBufferBytes(64 * 1024 * 1024)
+            .setTargetBufferBytes(32 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(cacheDataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(context, extractorsFactory)
+                    .setDataSourceFactory(cacheDataSourceFactory)
+            )
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -201,10 +209,12 @@ fun PlayerScreen(
         errorMessage = null
         showUpNextCountdown = false
         hasRetriedAuth = false
+        if (DriveTokenStore.accessToken.value.isNullOrBlank()) {
+            latestRefreshAuth()
+        }
         val mediaItem = MediaItem.Builder()
             .setMediaId(currentVideo.id)
             .setUri(currentVideo.streamUrl)
-            .setMimeType(currentVideo.mimeType)
             .build()
         exoPlayer.setMediaItem(mediaItem)
         if (startPos > 0L) {
@@ -275,9 +285,9 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val httpEx = generateSequence<Throwable>(error) { it.cause }
-                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                    .firstOrNull()
+                val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+                val httpEx = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                val formatEx = causes.filterIsInstance<UnrecognizedInputFormatException>().firstOrNull()
                 if (httpEx != null && (httpEx.responseCode == 401 || httpEx.responseCode == 403) && !hasRetriedAuth) {
                     hasRetriedAuth = true
                     val resumeAt = exoPlayer.currentPosition.coerceAtLeast(currentPosMs)
@@ -288,11 +298,31 @@ fun PlayerScreen(
                             exoPlayer.prepare()
                             exoPlayer.playWhenReady = true
                         } else {
-                            errorMessage = "Google Drive authorization expired. Please reconnect Drive."
+                            errorMessage = "Google Drive authorization expired (HTTP ${httpEx.responseCode}). Please reconnect Drive."
                         }
                     }
+                } else if (httpEx != null && httpEx.responseCode == 416 && !hasRetriedAuth) {
+                    hasRetriedAuth = true
+                    exoPlayer.seekTo(0L)
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
                 } else {
-                    errorMessage = error.localizedMessage ?: "Unable to stream this video."
+                    errorMessage = when {
+                        httpEx != null -> {
+                            val bodyPreview = runCatching {
+                                httpEx.responseBody.decodeToString().take(180)
+                            }.getOrNull().orEmpty()
+                            when (httpEx.responseCode) {
+                                403 -> "Google Drive denied download (HTTP 403). The file owner may have disabled downloads or reached a quota."
+                                404 -> "Video file not found on Google Drive (HTTP 404)."
+                                else -> "Drive HTTP ${httpEx.responseCode}${if (bodyPreview.isNotBlank()) ": $bodyPreview" else ""}"
+                            }
+                        }
+                        formatEx != null -> "Unsupported video format or non-media response (${currentVideo.formatBadge})."
+                        else -> causes.lastOrNull()?.localizedMessage
+                            ?: error.localizedMessage
+                            ?: "Unable to stream this video."
+                    }
                     isBuffering = false
                 }
             }
@@ -522,8 +552,12 @@ fun PlayerScreen(
                         Button(
                             onClick = {
                                 errorMessage = null
-                                exoPlayer.prepare()
-                                exoPlayer.playWhenReady = true
+                                hasRetriedAuth = false
+                                scope.launch {
+                                    latestRefreshAuth()
+                                    exoPlayer.prepare()
+                                    exoPlayer.playWhenReady = true
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = CineRed)
                         ) {
