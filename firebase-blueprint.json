@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "CineProfile": {
+      "title": "CineProfile",
+      "description": "An individual viewer profile under a Google account with its own watchlist and watch progress.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the viewer profile."
+        },
+        "avatarIndex": {
+          "type": "integer",
+          "description": "Index of the selected profile avatar theme (0-7)."
+        },
+        "kidsMode": {
+          "type": "boolean",
+          "description": "Whether the profile is flagged as a Kids profile."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "name",
+        "avatarIndex",
+        "kidsMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchProgress": {
+      "title": "WatchProgress",
+      "description": "Tracks a profile's streaming playback resume position and completion status for a Google Drive video.",
+      "type": "object",
+      "properties": {
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the video."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Video MIME type (e.g., video/mp4)."
+        },
+        "thumbnailLink": {
+          "type": "string",
+          "description": "Optional Google Drive thumbnail URL."
+        },
+        "positionMs": {
+          "type": "integer",
+          "description": "Last saved playback position in milliseconds."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total video duration in milliseconds."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the user finished watching the video."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "driveFileId",
+        "title",
+        "mimeType",
+        "positionMs",
+        "durationMs",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "A Google Drive video saved to a profile's personal My List watchlist.",
+      "type": "object",
+      "properties": {
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the video."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Video MIME type."
+        },
+        "thumbnailLink": {
+          "type": "string",
+          "description": "Optional Google Drive thumbnail URL."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Video duration in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "driveFileId",
+        "title",
+        "mimeType",
+        "sizeBytes",
+        "durationMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/CineProfile" },
+      "description": "Viewer profiles belonging to the authenticated Google account."
+    },
+    "/users/{userId}/profiles/{profileId}/watchProgress/{videoId}": {
+      "schema": { "$ref": "#/entities/WatchProgress" },
+      "description": "Per-profile playback progress records keyed by Google Drive file ID."
+    },
+    "/users/{userId}/profiles/{profileId}/watchlist/{videoId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "Per-profile saved My List items keyed by Google Drive file ID."
+    }
+  }
+}

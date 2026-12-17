@@ -1,0 +1,159 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProfile(data) {
+      return data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 40 &&
+             data.avatarIndex is int &&
+             data.avatarIndex >= 0 &&
+             data.avatarIndex <= 7 &&
+             data.kidsMode is bool;
+    }
+
+    function isValidWatchProgress(data, videoId) {
+      return data.driveFileId is string &&
+             data.driveFileId == videoId &&
+             data.driveFileId.size() >= 1 &&
+             data.driveFileId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 300 &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 120 &&
+             (!('thumbnailLink' in data) || (data.thumbnailLink is string && data.thumbnailLink.size() <= 1000)) &&
+             data.positionMs is int &&
+             data.positionMs >= 0 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.completed is bool;
+    }
+
+    function isValidWatchlistItem(data, videoId) {
+      return data.driveFileId is string &&
+             data.driveFileId == videoId &&
+             data.driveFileId.size() >= 1 &&
+             data.driveFileId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 300 &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 120 &&
+             (!('thumbnailLink' in data) || (data.thumbnailLink is string && data.thumbnailLink.size() <= 1000)) &&
+             data.sizeBytes is int &&
+             data.sizeBytes >= 0 &&
+             data.durationMs is int &&
+             data.durationMs >= 0;
+    }
+
+    match /users/{userId}/profiles/{profileId} {
+      allow get: if isOwner(userId) && isValidId(profileId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(profileId) &&
+                       incoming().keys().hasAll(['name', 'avatarIndex', 'kidsMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'avatarIndex', 'kidsMode', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(profileId) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarIndex', 'kidsMode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(profileId);
+
+      match /watchProgress/{videoId} {
+        allow get: if isOwner(userId) && isValidId(profileId) && isValidId(videoId);
+        allow list: if isOwner(userId) && isValidId(profileId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidId(videoId) &&
+                         incoming().keys().hasAll(['driveFileId', 'title', 'mimeType', 'positionMs', 'durationMs', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['driveFileId', 'title', 'mimeType', 'thumbnailLink', 'positionMs', 'durationMs', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidWatchProgress(incoming(), videoId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidId(videoId) &&
+                         incoming().driveFileId == existing().driveFileId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidWatchProgress(incoming(), videoId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mimeType', 'thumbnailLink', 'positionMs', 'durationMs', 'completed', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(videoId);
+      }
+
+      match /watchlist/{videoId} {
+        allow get: if isOwner(userId) && isValidId(profileId) && isValidId(videoId);
+        allow list: if isOwner(userId) && isValidId(profileId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidId(videoId) &&
+                         incoming().keys().hasAll(['driveFileId', 'title', 'mimeType', 'sizeBytes', 'durationMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['driveFileId', 'title', 'mimeType', 'thumbnailLink', 'sizeBytes', 'durationMs', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidWatchlistItem(incoming(), videoId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidId(videoId) &&
+                         incoming().driveFileId == existing().driveFileId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         isValidWatchlistItem(incoming(), videoId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'mimeType', 'thumbnailLink', 'sizeBytes', 'durationMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(videoId);
+      }
+    }
+  }
+}

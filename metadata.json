@@ -1,0 +1,6 @@
+{
+  "name": "CineDrive",
+  "description": "Netflix-style video streaming app for watching videos directly from your Google Drive with adaptive playback, watchlist, and continue watching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

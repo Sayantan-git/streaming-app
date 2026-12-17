@@ -1,0 +1,562 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.R
+import com.example.data.model.CineProfile
+import com.example.data.model.DriveVideo
+import com.example.data.model.WatchProgress
+import com.example.ui.ContinueWatchingEntry
+import com.example.ui.DriveConnectionState
+import com.example.ui.LibraryFeedState
+import com.example.ui.components.CinemaVideoRailCard
+import com.example.ui.components.DriveConsentPromptCard
+import com.example.ui.components.FeaturedHeroCard
+import com.example.ui.theme.CardSurface
+import com.example.ui.theme.CineRed
+import com.example.ui.theme.CrispWhite
+import com.example.ui.theme.ElevatedSlate
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.SoftSilver
+import com.example.ui.theme.SubtleBorder
+
+@Composable
+fun HomeScreen(
+    activeProfile: CineProfile?,
+    connectionState: DriveConnectionState,
+    libraryState: LibraryFeedState,
+    continueWatching: List<ContinueWatchingEntry>,
+    myListVideos: List<DriveVideo>,
+    watchlistIds: Set<String>,
+    progressMap: Map<String, WatchProgress>,
+    onSwitchProfile: () -> Unit,
+    onGrantDriveAccess: () -> Unit,
+    onRetryConnect: () -> Unit,
+    onRefreshLibrary: () -> Unit,
+    onPlayVideo: (DriveVideo, Long) -> Unit,
+    onOpenDetails: (DriveVideo) -> Unit,
+    onToggleWatchlist: (DriveVideo) -> Unit,
+    onDismissContinueWatching: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBlack)
+    ) {
+        HomeTopHeader(
+            activeProfile = activeProfile,
+            showRefresh = connectionState is DriveConnectionState.Connected,
+            onSwitchProfile = onSwitchProfile,
+            onRefresh = onRefreshLibrary
+        )
+
+        when (connectionState) {
+            is DriveConnectionState.Checking -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = CineRed)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Connecting to Google Drive...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SoftSilver
+                        )
+                    }
+                }
+            }
+
+            is DriveConnectionState.NeedsConsent -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DriveConsentPromptCard(
+                        title = stringResource(R.string.connect_drive_title),
+                        subtitle = stringResource(R.string.connect_drive_subtitle),
+                        buttonLabel = stringResource(R.string.grant_drive_access),
+                        onAction = onGrantDriveAccess,
+                        modifier = Modifier.widthIn(max = 480.dp)
+                    )
+                }
+            }
+
+            is DriveConnectionState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    DriveConsentPromptCard(
+                        title = "Google Drive Connection Needed",
+                        subtitle = connectionState.message,
+                        buttonLabel = "Reconnect Google Drive",
+                        onAction = onRetryConnect,
+                        modifier = Modifier.widthIn(max = 480.dp)
+                    )
+                }
+            }
+
+            is DriveConnectionState.Connected -> {
+                when (libraryState) {
+                    is LibraryFeedState.Loading -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = CineRed)
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "Loading your Drive cinema...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SoftSilver
+                                )
+                            }
+                        }
+                    }
+
+                    is LibraryFeedState.Error -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            DriveConsentPromptCard(
+                                title = "Unable to Load Videos",
+                                subtitle = libraryState.message,
+                                buttonLabel = "Retry",
+                                onAction = onRefreshLibrary,
+                                modifier = Modifier.widthIn(max = 480.dp)
+                            )
+                        }
+                    }
+
+                    is LibraryFeedState.Ready -> {
+                        val videos = libraryState.videos
+                        if (videos.isEmpty()) {
+                            EmptyDriveLibraryView(onRefresh = onRefreshLibrary)
+                        } else {
+                            NetflixHomeCatalog(
+                                videos = videos,
+                                continueWatching = continueWatching,
+                                myListVideos = myListVideos,
+                                watchlistIds = watchlistIds,
+                                progressMap = progressMap,
+                                onPlayVideo = onPlayVideo,
+                                onOpenDetails = onOpenDetails,
+                                onToggleWatchlist = onToggleWatchlist,
+                                onDismissContinueWatching = onDismissContinueWatching
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTopHeader(
+    activeProfile: CineProfile?,
+    showRefresh: Boolean,
+    onSwitchProfile: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CineRed),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = CrispWhite,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "CINEDRIVE",
+                style = MaterialTheme.typography.headlineLarge,
+                color = CrispWhite
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (activeProfile != null) {
+                Surface(
+                    color = ElevatedSlate,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SubtleBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onSwitchProfile)
+                        .testTag("home_switch_profile_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ProfileAvatarBadge(
+                            name = activeProfile.name,
+                            avatarIndex = activeProfile.avatarIndex,
+                            kidsMode = activeProfile.kidsMode,
+                            sizeDp = 28
+                        )
+                        Text(
+                            text = activeProfile.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CrispWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 100.dp)
+                        )
+                    }
+                }
+            }
+
+            if (showRefresh) {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.testTag("refresh_library_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh Drive library",
+                        tint = CrispWhite
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixHomeCatalog(
+    videos: List<DriveVideo>,
+    continueWatching: List<ContinueWatchingEntry>,
+    myListVideos: List<DriveVideo>,
+    watchlistIds: Set<String>,
+    progressMap: Map<String, WatchProgress>,
+    onPlayVideo: (DriveVideo, Long) -> Unit,
+    onOpenDetails: (DriveVideo) -> Unit,
+    onToggleWatchlist: (DriveVideo) -> Unit,
+    onDismissContinueWatching: (String) -> Unit
+) {
+    val featured = remember(videos, continueWatching) {
+        continueWatching.firstOrNull()?.video
+            ?: videos.firstOrNull { !it.thumbnailLink.isNullOrBlank() && (it.width >= 1260 || it.height >= 700) }
+            ?: videos.first()
+    }
+    val hdAnd4k = remember(videos) {
+        videos.filter { it.width >= 1260 || it.height >= 700 }
+    }
+    val longForm = remember(videos) {
+        videos.filter { it.durationMs >= 10 * 60 * 1000L }
+    }
+    val shortClips = remember(videos) {
+        videos.filter { it.durationMs in 1L until (10 * 60 * 1000L) }
+    }
+    val folderRails = remember(videos) {
+        videos.filter { !it.folderName.isNullOrBlank() }
+            .groupBy { it.folderName!! }
+            .entries
+            .sortedBy { it.key.lowercase() }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("home_catalog_list"),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
+    ) {
+        item(key = "hero") {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                val featProgress = progressMap[featured.id]
+                val resumeMs = if (featProgress != null && !featProgress.completed && featProgress.positionMs > 2000L) {
+                    featProgress.positionMs
+                } else {
+                    0L
+                }
+                FeaturedHeroCard(
+                    video = featured,
+                    progress = featProgress,
+                    inWatchlist = watchlistIds.contains(featured.id),
+                    onPlayClick = { onPlayVideo(featured, resumeMs) },
+                    onToggleWatchlist = { onToggleWatchlist(featured) },
+                    onDetailsClick = { onOpenDetails(featured) },
+                    modifier = Modifier.widthIn(max = 820.dp)
+                )
+            }
+        }
+
+        if (continueWatching.isNotEmpty()) {
+            item(key = "continue_watching") {
+                VideoRailSection(title = "Continue Watching") {
+                    items(continueWatching, key = { "cw_${it.video.id}" }) { entry ->
+                        CinemaVideoRailCard(
+                            video = entry.video,
+                            progress = entry.progress,
+                            onClick = { onPlayVideo(entry.video, entry.progress.positionMs) },
+                            onPlayDirect = { onPlayVideo(entry.video, entry.progress.positionMs) },
+                            onDismissProgress = { onDismissContinueWatching(entry.video.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (myListVideos.isNotEmpty()) {
+            item(key = "my_list_rail") {
+                VideoRailSection(title = "My List") {
+                    items(myListVideos, key = { "ml_${it.id}" }) { video ->
+                        CinemaVideoRailCard(
+                            video = video,
+                            progress = progressMap[video.id],
+                            onClick = { onOpenDetails(video) },
+                            onPlayDirect = {
+                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                                onPlayVideo(video, pos)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "recently_added") {
+            VideoRailSection(title = "Recently Added to Drive") {
+                items(videos.take(20), key = { "recent_${it.id}" }) { video ->
+                    CinemaVideoRailCard(
+                        video = video,
+                        progress = progressMap[video.id],
+                        onClick = { onOpenDetails(video) },
+                        onPlayDirect = {
+                            val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                            onPlayVideo(video, pos)
+                        }
+                    )
+                }
+            }
+        }
+
+        if (hdAnd4k.isNotEmpty()) {
+            item(key = "hd_4k_rail") {
+                VideoRailSection(title = "4K & HD Cinema") {
+                    items(hdAnd4k, key = { "hd_${it.id}" }) { video ->
+                        CinemaVideoRailCard(
+                            video = video,
+                            progress = progressMap[video.id],
+                            onClick = { onOpenDetails(video) },
+                            onPlayDirect = {
+                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                                onPlayVideo(video, pos)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (longForm.isNotEmpty()) {
+            item(key = "long_form_rail") {
+                VideoRailSection(title = "Feature Length") {
+                    items(longForm, key = { "long_${it.id}" }) { video ->
+                        CinemaVideoRailCard(
+                            video = video,
+                            progress = progressMap[video.id],
+                            onClick = { onOpenDetails(video) },
+                            onPlayDirect = {
+                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                                onPlayVideo(video, pos)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (shortClips.isNotEmpty()) {
+            item(key = "short_clips_rail") {
+                VideoRailSection(title = "Clips & Quick Watch") {
+                    items(shortClips, key = { "clip_${it.id}" }) { video ->
+                        CinemaVideoRailCard(
+                            video = video,
+                            progress = progressMap[video.id],
+                            onClick = { onOpenDetails(video) },
+                            onPlayDirect = {
+                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                                onPlayVideo(video, pos)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        folderRails.forEach { (folderTitle, folderVideos) ->
+            item(key = "folder_rail_$folderTitle") {
+                VideoRailSection(title = folderTitle) {
+                    items(folderVideos, key = { "fld_${folderTitle}_${it.id}" }) { video ->
+                        CinemaVideoRailCard(
+                            video = video,
+                            progress = progressMap[video.id],
+                            onClick = { onOpenDetails(video) },
+                            onPlayDirect = {
+                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                                onPlayVideo(video, pos)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoRailSection(
+    title: String,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = CrispWhite,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun EmptyDriveLibraryView(
+    onRefresh: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 420.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_empty_drive),
+                contentDescription = "No videos in Google Drive",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .border(1.dp, SubtleBorder, RoundedCornerShape(18.dp))
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = stringResource(R.string.empty_drive_title),
+                style = MaterialTheme.typography.headlineMedium,
+                color = CrispWhite,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.empty_drive_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = SoftSilver,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Button(
+                onClick = onRefresh,
+                colors = ButtonDefaults.buttonColors(containerColor = CineRed, contentColor = CrispWhite),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("empty_refresh_button")
+            ) {
+                Text("Scan Drive Again", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
