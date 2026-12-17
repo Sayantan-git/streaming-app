@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.content.pm.ActivityInfo
+import android.media.MediaCodec
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -99,13 +101,16 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.UnrecognizedInputFormatException
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.CineDriveApp
+import com.example.R
 import com.example.data.auth.DriveTokenStore
 import com.example.data.auth.findActivity
 import com.example.data.model.DriveVideo
@@ -160,12 +165,16 @@ fun PlayerScreen(
     var showUpNextCountdown by remember { mutableStateOf(false) }
     var upNextSeconds by remember { mutableIntStateOf(5) }
     var hasRetriedAuth by remember { mutableStateOf(false) }
+    var preferSoftwareDecoder by remember(currentIndex, currentVideo.id) { mutableStateOf(false) }
+    var resumePositionAfterRebuildMs by remember(currentIndex, currentVideo.id) {
+        mutableLongStateOf(if (currentIndex == 0) initialStartPositionMs.coerceAtLeast(0L) else 0L)
+    }
 
     val latestSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestRefreshAuth by rememberUpdatedState(onRefreshAuthToken)
 
-    // Build ExoPlayer with 250 MB disk cache + deep read-ahead buffering backed by shared Bearer OkHttpClient
-    val exoPlayer = remember(context) {
+    // Build ExoPlayer with TextureView-friendly RenderersFactory (decoder fallback + software retry on Error 0xe)
+    val exoPlayer = remember(context, preferSoftwareDecoder) {
         val app = context.applicationContext as CineDriveApp
         val upstreamDataSourceFactory = OkHttpDataSource.Factory(app.sharedOkHttpClient)
             .setUserAgent("CineDrive-Android/1.0")
@@ -175,6 +184,27 @@ fun PlayerScreen(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+        val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val defaults = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder
+            )
+            if (preferSoftwareDecoder) {
+                defaults.sortedByDescending { info ->
+                    val isSw = info.softwareOnly ||
+                        !info.hardwareAccelerated ||
+                        info.name.startsWith("c2.android.", ignoreCase = true) ||
+                        info.name.startsWith("OMX.google.", ignoreCase = true)
+                    if (isSw) 1 else 0
+                }
+            } else {
+                defaults
+            }
+        }
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(codecSelector)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000, // minBufferMs
@@ -185,7 +215,7 @@ fun PlayerScreen(
             .setTargetBufferBytes(32 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(context, extractorsFactory)
                     .setDataSourceFactory(cacheDataSourceFactory)
@@ -201,9 +231,9 @@ fun PlayerScreen(
             .build()
     }
 
-    // Prepare media whenever currentIndex changes
-    LaunchedEffect(currentIndex, currentVideo.id) {
-        val startPos = if (currentIndex == 0) initialStartPositionMs else 0L
+    // Prepare media whenever video or decoder preference changes
+    LaunchedEffect(currentIndex, currentVideo.id, exoPlayer) {
+        val startPos = resumePositionAfterRebuildMs
         currentPosMs = startPos
         durationMs = currentVideo.durationMs.coerceAtLeast(0L)
         errorMessage = null
@@ -288,6 +318,18 @@ fun PlayerScreen(
                 val causes = generateSequence<Throwable>(error) { it.cause }.toList()
                 val httpEx = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 val formatEx = causes.filterIsInstance<UnrecognizedInputFormatException>().firstOrNull()
+                val isDecoderError = causes.any { it is MediaCodec.CodecException } ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+
+                if (isDecoderError && !preferSoftwareDecoder) {
+                    resumePositionAfterRebuildMs = exoPlayer.currentPosition.coerceAtLeast(currentPosMs)
+                    preferSoftwareDecoder = true
+                    return
+                }
+
                 if (httpEx != null && (httpEx.responseCode == 401 || httpEx.responseCode == 403) && !hasRetriedAuth) {
                     hasRetriedAuth = true
                     val resumeAt = exoPlayer.currentPosition.coerceAtLeast(currentPosMs)
@@ -303,6 +345,9 @@ fun PlayerScreen(
                     }
                 } else if (httpEx != null && httpEx.responseCode == 416 && !hasRetriedAuth) {
                     hasRetriedAuth = true
+                    runCatching {
+                        (context.applicationContext as CineDriveApp).mediaCache.removeResource(currentVideo.streamUrl)
+                    }
                     exoPlayer.seekTo(0L)
                     exoPlayer.prepare()
                     exoPlayer.playWhenReady = true
@@ -319,6 +364,7 @@ fun PlayerScreen(
                             }
                         }
                         formatEx != null -> "Unsupported video format or non-media response (${currentVideo.formatBadge})."
+                        isDecoderError -> "Device video decoder could not play this ${currentVideo.qualityBadge} ${currentVideo.formatBadge} stream."
                         else -> causes.lastOrNull()?.localizedMessage
                             ?: error.localizedMessage
                             ?: "Unable to stream this video."
@@ -448,7 +494,7 @@ fun PlayerScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.cinedrive_player_view, null) as PlayerView).apply {
                     player = exoPlayer
                     useController = false
                     this.resizeMode = resizeMode
@@ -460,6 +506,9 @@ fun PlayerScreen(
                 }
             },
             update = { playerView ->
+                if (playerView.player !== exoPlayer) {
+                    playerView.player = exoPlayer
+                }
                 playerView.resizeMode = resizeMode
             },
             modifier = Modifier.fillMaxSize()
