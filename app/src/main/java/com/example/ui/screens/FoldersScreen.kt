@@ -212,14 +212,14 @@ fun FoldersScreen(
                             .testTag("folder_contents_list")
                     ) {
                         if (folders.isNotEmpty()) {
-                            item(key = "folders_header") {
+                            item(key = "folders_header", contentType = "header") {
                                 Text(
                                     text = "Folders (${folders.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = SoftSilver
                                 )
                             }
-                            items(folders, key = { "fld_${it.id}" }) { folder ->
+                            items(folders, key = { "fld_${it.id}" }, contentType = { "folder_card" }) { folder ->
                                 DriveFolderCard(
                                     folder = folder,
                                     onClick = { onOpenFolder(folder) }
@@ -228,7 +228,7 @@ fun FoldersScreen(
                         }
 
                         if (videos.isNotEmpty()) {
-                            item(key = "videos_header") {
+                            item(key = "videos_header", contentType = "header") {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = "Videos (${videos.size})",
@@ -236,7 +236,7 @@ fun FoldersScreen(
                                     color = SoftSilver
                                 )
                             }
-                            items(videos, key = { "fvid_${it.id}" }) { video ->
+                            items(videos, key = { "fvid_${it.id}" }, contentType = { "video_row" }) { video ->
                                 FolderVideoListRow(
                                     video = video,
                                     progress = progressMap[video.id],

@@ -474,6 +474,16 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
                 NavHost(
                     navController = navController,
                     startDestination = AppRoute.Home,
+                    enterTransition = {
+                        androidx.compose.animation.fadeIn(
+                            androidx.compose.animation.core.tween(180)
+                        )
+                    },
+                    exitTransition = {
+                        androidx.compose.animation.fadeOut(
+                            androidx.compose.animation.core.tween(180)
+                        )
+                    },
                     modifier = Modifier.weight(1f)
                 ) {
                     composable<AppRoute.Home> {

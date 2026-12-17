@@ -48,13 +48,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.DriveFolder
 import com.example.data.model.DriveVideo
@@ -76,7 +78,8 @@ import com.example.ui.theme.WarmAmber
 fun VideoThumbnail(
     thumbnailUrl: String?,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    highRes: Boolean = false
 ) {
     if (thumbnailUrl.isNullOrBlank()) {
         Box(
@@ -98,40 +101,21 @@ fun VideoThumbnail(
             )
         }
     } else {
-        SubcomposeAsyncImage(
-            model = thumbnailUrl,
+        val context = LocalContext.current
+        val request = androidx.compose.runtime.remember(context, thumbnailUrl, highRes) {
+            ImageRequest.Builder(context)
+                .data(thumbnailUrl)
+                .size(if (highRes) 720 else 420, if (highRes) 405 else 236)
+                .crossfade(150)
+                .build()
+        }
+        val fallback = painterResource(id = R.drawable.img_cinema_hero)
+        AsyncImage(
+            model = request,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            modifier = modifier,
-            loading = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(CardSurfaceHigh)
-                )
-            },
-            error = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(CardSurfaceHigh),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_cinema_hero),
-                        contentDescription = contentDescription,
-                        contentScale = ContentScale.Crop,
-                        alpha = 0.4f,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.Movie,
-                        contentDescription = null,
-                        tint = SoftSilver.copy(alpha = 0.7f),
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
+            error = fallback,
+            modifier = modifier.background(CardSurfaceHigh)
         )
     }
 }
@@ -158,6 +142,7 @@ fun FeaturedHeroCard(
         VideoThumbnail(
             thumbnailUrl = video.thumbnailLink,
             contentDescription = video.title,
+            highRes = true,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -659,6 +644,7 @@ fun VideoDetailBottomSheet(
                 VideoThumbnail(
                     thumbnailUrl = video.thumbnailLink,
                     contentDescription = video.title,
+                    highRes = true,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(

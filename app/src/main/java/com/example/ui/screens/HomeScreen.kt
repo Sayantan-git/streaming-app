@@ -343,7 +343,7 @@ private fun NetflixHomeCatalog(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        item(key = "hero") {
+        item(key = "hero", contentType = "hero") {
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 val featProgress = progressMap[featured.id]
                 val resumeMs = if (featProgress != null && !featProgress.completed && featProgress.positionMs > 2000L) {
@@ -364,9 +364,9 @@ private fun NetflixHomeCatalog(
         }
 
         if (continueWatching.isNotEmpty()) {
-            item(key = "continue_watching") {
+            item(key = "continue_watching", contentType = "rail") {
                 VideoRailSection(title = "Continue Watching") {
-                    items(continueWatching, key = { "cw_${it.video.id}" }) { entry ->
+                    items(continueWatching, key = { "cw_${it.video.id}" }, contentType = { "video_card" }) { entry ->
                         CinemaVideoRailCard(
                             video = entry.video,
                             progress = entry.progress,
@@ -380,9 +380,9 @@ private fun NetflixHomeCatalog(
         }
 
         if (myListVideos.isNotEmpty()) {
-            item(key = "my_list_rail") {
+            item(key = "my_list_rail", contentType = "rail") {
                 VideoRailSection(title = "My List") {
-                    items(myListVideos, key = { "ml_${it.id}" }) { video ->
+                    items(myListVideos, key = { "ml_${it.id}" }, contentType = { "video_card" }) { video ->
                         CinemaVideoRailCard(
                             video = video,
                             progress = progressMap[video.id],
@@ -397,9 +397,9 @@ private fun NetflixHomeCatalog(
             }
         }
 
-        item(key = "recently_added") {
+        item(key = "recently_added", contentType = "rail") {
             VideoRailSection(title = "Recently Added to Drive") {
-                items(videos.take(20), key = { "recent_${it.id}" }) { video ->
+                items(videos.take(20), key = { "recent_${it.id}" }, contentType = { "video_card" }) { video ->
                     CinemaVideoRailCard(
                         video = video,
                         progress = progressMap[video.id],
@@ -414,9 +414,9 @@ private fun NetflixHomeCatalog(
         }
 
         if (hdAnd4k.isNotEmpty()) {
-            item(key = "hd_4k_rail") {
+            item(key = "hd_4k_rail", contentType = "rail") {
                 VideoRailSection(title = "4K & HD Cinema") {
-                    items(hdAnd4k, key = { "hd_${it.id}" }) { video ->
+                    items(hdAnd4k, key = { "hd_${it.id}" }, contentType = { "video_card" }) { video ->
                         CinemaVideoRailCard(
                             video = video,
                             progress = progressMap[video.id],
@@ -432,9 +432,9 @@ private fun NetflixHomeCatalog(
         }
 
         if (longForm.isNotEmpty()) {
-            item(key = "long_form_rail") {
+            item(key = "long_form_rail", contentType = "rail") {
                 VideoRailSection(title = "Feature Length") {
-                    items(longForm, key = { "long_${it.id}" }) { video ->
+                    items(longForm, key = { "long_${it.id}" }, contentType = { "video_card" }) { video ->
                         CinemaVideoRailCard(
                             video = video,
                             progress = progressMap[video.id],
@@ -450,9 +450,9 @@ private fun NetflixHomeCatalog(
         }
 
         if (shortClips.isNotEmpty()) {
-            item(key = "short_clips_rail") {
+            item(key = "short_clips_rail", contentType = "rail") {
                 VideoRailSection(title = "Clips & Quick Watch") {
-                    items(shortClips, key = { "clip_${it.id}" }) { video ->
+                    items(shortClips, key = { "clip_${it.id}" }, contentType = { "video_card" }) { video ->
                         CinemaVideoRailCard(
                             video = video,
                             progress = progressMap[video.id],
@@ -468,9 +468,9 @@ private fun NetflixHomeCatalog(
         }
 
         folderRails.forEach { (folderTitle, folderVideos) ->
-            item(key = "folder_rail_$folderTitle") {
+            item(key = "folder_rail_$folderTitle", contentType = "rail") {
                 VideoRailSection(title = folderTitle) {
-                    items(folderVideos, key = { "fld_${folderTitle}_${it.id}" }) { video ->
+                    items(folderVideos, key = { "fld_${folderTitle}_${it.id}" }, contentType = { "video_card" }) { video ->
                         CinemaVideoRailCard(
                             video = video,
                             progress = progressMap[video.id],

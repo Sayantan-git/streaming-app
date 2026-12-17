@@ -214,7 +214,7 @@ fun SearchScreen(
                     .fillMaxSize()
                     .testTag("search_results_grid")
             ) {
-                items(filteredVideos, key = { "grid_${it.id}" }) { video ->
+                items(filteredVideos, key = { "grid_${it.id}" }, contentType = { "video_grid_card" }) { video ->
                     VideoGridPosterCard(
                         video = video,
                         progress = progressMap[video.id],

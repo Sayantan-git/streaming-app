@@ -9,6 +9,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
@@ -139,9 +140,14 @@ class DriveRepository(
                 }
                 chain.proceed(builder.build())
             }
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
             return OkHttpClient.Builder()
+                .dispatcher(dispatcher)
                 .addNetworkInterceptor(authInterceptor)
-                .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .followSslRedirects(true)
