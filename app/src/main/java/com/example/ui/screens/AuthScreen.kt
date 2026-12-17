@@ -84,7 +84,7 @@ fun AuthScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { activityResult ->
         scope.launch {
-            val legacyResult = DriveAuthManager.handleLegacyGoogleSignInResult(activityResult.data)
+            val legacyResult = DriveAuthManager.handleLegacyGoogleSignInResult(context, activityResult.data)
             isLoading = false
             legacyResult.fold(
                 onSuccess = { onAuthSuccess() },

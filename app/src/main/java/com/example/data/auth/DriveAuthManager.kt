@@ -5,7 +5,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -161,7 +164,29 @@ object DriveAuthManager {
     }
 
     @Suppress("DEPRECATION")
-    suspend fun handleLegacyGoogleSignInResult(intentData: Intent?): Result<Unit> {
+    private fun getAppSigningSha1(context: Context): String? {
+        return runCatching {
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                info.signingInfo?.apkContentsSigners
+            } else {
+                val info = context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNATURES
+                )
+                info.signatures
+            }
+            val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return null
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    suspend fun handleLegacyGoogleSignInResult(context: Context, intentData: Intent?): Result<Unit> {
         return try {
             val task = GoogleSignIn.getSignedInAccountFromIntent(intentData)
             val account = task.getResult(ApiException::class.java)
@@ -175,7 +200,10 @@ object DriveAuthManager {
             throw e
         } catch (e: ApiException) {
             val detail = when (e.statusCode) {
-                10 -> "Sign-in configuration mismatch (code 10: SHA-1 or OAuth client mismatch)."
+                10 -> {
+                    val sha1 = getAppSigningSha1(context) ?: "unknown"
+                    "Sign-in configuration mismatch (code 10). Package: ${context.packageName}, APK SHA-1: $sha1"
+                }
                 12500 -> "Google Sign-In failed (code 12500). Ensure this account is allowed and Google Play Services is updated."
                 CommonStatusCodes.CANCELED, 12501 -> "Google Sign-In was cancelled."
                 else -> "Google Sign-In failed (code ${e.statusCode}): ${e.localizedMessage ?: "Unknown error"}"
