@@ -23,11 +23,16 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveVideo
+import com.example.data.model.SeriesGroup
+import com.example.data.model.SeriesGrouping
+import com.example.data.model.CatalogEntry
 import com.example.data.model.ServerConfig
+import com.example.data.model.cleanVideoTitle
 import com.example.data.prefs.PlayerPreferences
 import com.example.ui.DriveConnectionState
 import com.example.ui.LibraryFeedState
 import com.example.ui.ProfilesUiState
+import com.example.ui.components.SeriesEpisodesBottomSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MyListScreen
@@ -400,5 +405,122 @@ class CineDriveUiRobolectricTest {
         composeTestRule.waitForIdle()
         assertTrue(syncClicked)
         assertTrue(makeStreamableClicked)
+    }
+
+    @Test
+    fun `home screen groups Panchayat episodes into single series card and opens ordered episode list`() {
+        val ep3 = DriveVideo(
+            id = "p_ep3",
+            rawName = "Panchayat.S01E03.1080p.mkv",
+            title = cleanVideoTitle("Panchayat.S01E03.1080p.mkv"),
+            mimeType = "video/x-matroska",
+            sizeBytes = 600_000_000L,
+            thumbnailLink = null,
+            durationMs = 1_900_000L,
+            width = 1920,
+            height = 1080,
+            modifiedTime = "2026-12-12T10:00:00Z",
+            parents = emptyList(),
+            folderName = "Panchayat"
+        )
+        val ep1 = ep3.copy(
+            id = "p_ep1",
+            rawName = "Panchayat.S01E01.1080p.mkv",
+            title = cleanVideoTitle("Panchayat.S01E01.1080p.mkv"),
+            modifiedTime = "2026-12-10T10:00:00Z"
+        )
+        val ep2 = ep3.copy(
+            id = "p_ep2",
+            rawName = "Panchayat.S01E02.1080p.mkv",
+            title = cleanVideoTitle("Panchayat.S01E02.1080p.mkv"),
+            modifiedTime = "2026-12-11T10:00:00Z"
+        )
+        val standalone = sampleMp4(id = "mov_solo", title = "Dune Part Two")
+        val allVideos = listOf(standalone, ep3, ep1, ep2)
+        val entries = SeriesGrouping.groupCatalog(allVideos)
+        var openedSeries: SeriesGroup? = null
+
+        composeTestRule.setContent {
+            CineDriveTheme {
+                HomeScreen(
+                    activeProfile = CineProfile(id = "p1", name = "Viewer", avatarIndex = 0L, kidsMode = false),
+                    connectionState = DriveConnectionState.Connected,
+                    libraryState = LibraryFeedState.Ready(allVideos),
+                    continueWatching = emptyList(),
+                    myListVideos = emptyList(),
+                    watchlistIds = emptySet(),
+                    progressMap = emptyMap(),
+                    isUsingSharedServer = true,
+                    isServerAdmin = false,
+                    isServerSyncing = false,
+                    onSwitchProfile = {},
+                    onGrantDriveAccess = {},
+                    onRetryConnect = {},
+                    onRefreshLibrary = {},
+                    onPlayVideo = { _, _ -> },
+                    onOpenDetails = {},
+                    onToggleWatchlist = {},
+                    onDismissContinueWatching = {},
+                    catalogEntries = entries,
+                    onOpenSeries = { openedSeries = it }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("home_catalog_list")
+            .performScrollToNode(hasTestTag("series_card_panchayat"))
+        composeTestRule.onNodeWithTag("series_card_panchayat").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("series_card_panchayat").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals("Panchayat", openedSeries?.title)
+        assertEquals(listOf(1, 2, 3), openedSeries?.episodes?.map { it.episodeNumber })
+    }
+
+    @Test
+    fun `series episodes sheet lists Panchayat episodes 1 2 3 in order and plays selected episode`() {
+        val ep3 = DriveVideo(
+            id = "p_ep3",
+            rawName = "Panchayat.S01E03.1080p.mkv",
+            title = cleanVideoTitle("Panchayat.S01E03.1080p.mkv"),
+            mimeType = "video/x-matroska",
+            sizeBytes = 600_000_000L,
+            thumbnailLink = null,
+            durationMs = 1_900_000L,
+            width = 1920,
+            height = 1080,
+            modifiedTime = "2026-12-12T10:00:00Z",
+            parents = emptyList()
+        )
+        val ep1 = ep3.copy(id = "p_ep1", rawName = "Panchayat.S01E01.1080p.mkv", title = cleanVideoTitle("Panchayat.S01E01.1080p.mkv"))
+        val ep2 = ep3.copy(id = "p_ep2", rawName = "Panchayat.S01E02.1080p.mkv", title = cleanVideoTitle("Panchayat.S01E02.1080p.mkv"))
+        val panchayatGroup = (SeriesGrouping.groupCatalog(listOf(ep3, ep2, ep1)).single() as CatalogEntry.Series).group
+
+        var playedVideoId: String? = null
+        composeTestRule.setContent {
+            CineDriveTheme {
+                SeriesEpisodesBottomSheet(
+                    series = panchayatGroup,
+                    progressMap = emptyMap(),
+                    onDismiss = {},
+                    onPlayEpisode = { video, _ -> playedVideoId = video.id }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("series_episodes_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("series_episodes_list")
+            .performScrollToNode(hasTestTag("episode_row_p_ep1"))
+        composeTestRule.onNodeWithTag("episode_row_p_ep1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("series_episodes_list")
+            .performScrollToNode(hasTestTag("episode_row_p_ep3"))
+        composeTestRule.onNodeWithTag("episode_row_p_ep3").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("series_episodes_list")
+            .performScrollToNode(hasTestTag("episode_row_p_ep2"))
+        composeTestRule.onNodeWithTag("episode_row_p_ep2").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("p_ep2", playedVideoId)
     }
 }

@@ -61,7 +61,7 @@ class DriveRepositoryAndModelsTest {
         )
 
         val video = dto.toDriveVideo()
-        assertEquals("Inception Ten Year Edition.1080p", video.title)
+        assertEquals("Inception Ten Year Edition", video.title)
         assertEquals("1080p", video.qualityBadge)
         assertEquals("MKV", video.formatBadge)
         assertEquals("https://lh3.googleusercontent.com/thumb=s720", video.thumbnailLink)
@@ -73,6 +73,42 @@ class DriveRepositoryAndModelsTest {
         assertEquals("2:28:00", formatTimestamp(video.durationMs))
         assertEquals("2.0 GB", formatFileSize(video.sizeBytes))
         assertEquals("Dune Part 2", cleanVideoTitle("Dune_Part_2.mp4"))
+        assertEquals(
+            "Dune Part Two (2024)",
+            cleanVideoTitle("Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.H264-FLUX.mkv")
+        )
+        assertEquals(
+            "The Batman (2022)",
+            cleanVideoTitle("the_batman_2022_bluray_x265[1080p].mp4")
+        )
+        assertEquals(
+            "Blade Runner 2049",
+            cleanVideoTitle("Blade.Runner.2049.2160p.UHD.mkv")
+        )
+        assertEquals(
+            "1917 (2019)",
+            cleanVideoTitle("1917.2019.1080p.mkv")
+        )
+        assertEquals(
+            "S01E02 Breaking Bad",
+            cleanVideoTitle("S01E02.breaking_bad_720p.mp4")
+        )
+        assertEquals(
+            "Panchayat S01E01",
+            cleanVideoTitle("Panchayat.S01E01.1080p.WEB-DL.x265.10bit-NeoNoir.mkv")
+        )
+        assertEquals(
+            "Panchayat S01E02",
+            cleanVideoTitle("Panchayat.S01E02.x265.Neo.Noir.mkv")
+        )
+        assertEquals(
+            "The Batman (2022)",
+            cleanVideoTitle("The.Batman.2022.1080p.BluRay.x265-Neo_Noir.mkv")
+        )
+        assertEquals(
+            "Killers of the Flower Moon (2023)",
+            cleanVideoTitle("Killers.of.the.Flower.Moon.(2023).[Neo Noir].(x265).mkv")
+        )
     }
 
     @Test

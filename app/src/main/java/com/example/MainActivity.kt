@@ -81,6 +81,7 @@ import com.example.data.model.DriveVideo
 import com.example.data.prefs.PlayerPreferencesRepository
 import com.example.ui.CineDriveViewModel
 import com.example.ui.DriveConnectionState
+import com.example.ui.components.SeriesEpisodesBottomSheet
 import com.example.ui.components.VideoDetailBottomSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.FoldersScreen
@@ -293,7 +294,9 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
     val folderBrowserState by viewModel.folderBrowserState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val catalogEntries by viewModel.catalogEntries.collectAsStateWithLifecycle()
     val detailVideo by viewModel.detailVideo.collectAsStateWithLifecycle()
+    val selectedSeries by viewModel.selectedSeries.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatchingEntries.collectAsStateWithLifecycle()
     val myListVideos by viewModel.myListVideos.collectAsStateWithLifecycle()
@@ -413,6 +416,19 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
                 onDismiss = { viewModel.showVideoDetails(null) },
                 onPlay = { startPos -> navigateToPlayer(selectedDetail, startPos) },
                 onToggleWatchlist = { viewModel.toggleWatchlist(selectedDetail) }
+            )
+        }
+
+        val activeSeries = selectedSeries
+        if (activeSeries != null) {
+            SeriesEpisodesBottomSheet(
+                series = activeSeries,
+                progressMap = progressMap,
+                onDismiss = { viewModel.closeSeries() },
+                onPlayEpisode = { episodeVideo, startPos ->
+                    viewModel.closeSeries()
+                    navigateToPlayer(episodeVideo, startPos)
+                }
             )
         }
 
@@ -543,7 +559,9 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
                                 onPlayVideo = navigateToPlayer,
                                 onOpenDetails = { viewModel.showVideoDetails(it) },
                                 onToggleWatchlist = { viewModel.toggleWatchlist(it) },
-                                onDismissContinueWatching = { viewModel.removeFromContinueWatching(it) }
+                                onDismissContinueWatching = { viewModel.removeFromContinueWatching(it) },
+                                catalogEntries = catalogEntries,
+                                onOpenSeries = { viewModel.openSeries(it.id) }
                             )
                         }
 
@@ -571,7 +589,9 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
                                 progressMap = progressMap,
                                 onQueryChange = { viewModel.updateSearchQuery(it) },
                                 onSelectFilter = { viewModel.selectFilter(it) },
-                                onOpenDetails = { viewModel.showVideoDetails(it) }
+                                onOpenDetails = { viewModel.showVideoDetails(it) },
+                                catalogEntries = catalogEntries,
+                                onOpenSeries = { viewModel.openSeries(it.id) }
                             )
                         }
 

@@ -35,18 +35,25 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CatalogEntry
 import com.example.data.model.DriveVideo
+import com.example.data.model.SeriesGroup
+import com.example.data.model.SeriesGrouping
 import com.example.data.model.WatchProgress
 import com.example.ui.LibraryFeedState
 import com.example.ui.VideoFilter
@@ -71,27 +78,51 @@ fun SearchScreen(
     onQueryChange: (String) -> Unit,
     onSelectFilter: (VideoFilter) -> Unit,
     onOpenDetails: (DriveVideo) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    catalogEntries: List<CatalogEntry>? = null,
+    onOpenSeries: (SeriesGroup) -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
-    val baseVideos = remember(libraryState, searchQuery) {
-        val all = (libraryState as? LibraryFeedState.Ready)?.videos.orEmpty()
-        if (searchQuery.isBlank()) all
-        else all.filter {
-            it.title.contains(searchQuery, ignoreCase = true) ||
-                it.rawName.contains(searchQuery, ignoreCase = true) ||
-                (it.folderName?.contains(searchQuery, ignoreCase = true) == true)
+    val resolvedEntries = remember(catalogEntries, libraryState) {
+        catalogEntries ?: SeriesGrouping.groupCatalog((libraryState as? LibraryFeedState.Ready)?.videos.orEmpty())
+    }
+    val baseEntries = remember(resolvedEntries, searchQuery) {
+        if (searchQuery.isBlank()) resolvedEntries
+        else resolvedEntries.filter { entry ->
+            when (entry) {
+                is CatalogEntry.Movie -> {
+                    val v = entry.video
+                    v.title.contains(searchQuery, ignoreCase = true) ||
+                        v.rawName.contains(searchQuery, ignoreCase = true) ||
+                        (v.folderName?.contains(searchQuery, ignoreCase = true) == true)
+                }
+                is CatalogEntry.Series -> {
+                    entry.group.title.contains(searchQuery, ignoreCase = true) ||
+                        entry.group.episodes.any { ep ->
+                            ep.episodeTitle.contains(searchQuery, ignoreCase = true) ||
+                                ep.video.title.contains(searchQuery, ignoreCase = true) ||
+                                ep.video.rawName.contains(searchQuery, ignoreCase = true) ||
+                                (ep.video.folderName?.contains(searchQuery, ignoreCase = true) == true)
+                        }
+                }
+            }
         }
     }
 
-    val filteredVideos = remember(baseVideos, selectedFilter) {
-        when (selectedFilter) {
-            VideoFilter.ALL -> baseVideos
-            VideoFilter.HD_4K -> baseVideos.filter { it.width >= 1260 || it.height >= 700 }
-            VideoFilter.FEATURES -> baseVideos.filter { it.durationMs >= 10 * 60 * 1000L }
-            VideoFilter.CLIPS -> baseVideos.filter { it.durationMs in 1L until (10 * 60 * 1000L) }
-            VideoFilter.MP4 -> baseVideos.filter { it.formatBadge == "MP4" }
-            VideoFilter.MKV -> baseVideos.filter { it.formatBadge == "MKV" }
+    val filteredEntries = remember(baseEntries, selectedFilter) {
+        fun matchesVideoFilter(video: DriveVideo): Boolean = when (selectedFilter) {
+            VideoFilter.ALL -> true
+            VideoFilter.HD_4K -> video.width >= 1260 || video.height >= 700
+            VideoFilter.FEATURES -> video.durationMs >= 10 * 60 * 1000L
+            VideoFilter.CLIPS -> video.durationMs in 1L until (10 * 60 * 1000L)
+            VideoFilter.MP4 -> video.formatBadge == "MP4"
+            VideoFilter.MKV -> video.formatBadge == "MKV"
+        }
+        baseEntries.filter { entry ->
+            when (entry) {
+                is CatalogEntry.Movie -> matchesVideoFilter(entry.video)
+                is CatalogEntry.Series -> entry.group.episodes.any { matchesVideoFilter(it.video) }
+            }
         }
     }
 
@@ -100,12 +131,24 @@ fun SearchScreen(
             .fillMaxSize()
             .background(ObsidianBlack)
     ) {
-        Text(
-            text = "SEARCH DRIVE",
-            style = MaterialTheme.typography.headlineLarge,
-            color = CrispWhite,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "SEARCH CINEMA",
+                style = MaterialTheme.typography.headlineLarge,
+                color = CrispWhite
+            )
+            Text(
+                text = "${filteredEntries.size} titles",
+                style = MaterialTheme.typography.labelMedium,
+                color = SoftSilver
+            )
+        }
 
         OutlinedTextField(
             value = searchQuery,
@@ -193,7 +236,7 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        if (filteredVideos.isEmpty()) {
+        if (filteredEntries.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -214,14 +257,119 @@ fun SearchScreen(
                     .fillMaxSize()
                     .testTag("search_results_grid")
             ) {
-                items(filteredVideos, key = { "grid_${it.id}" }, contentType = { "video_grid_card" }) { video ->
-                    VideoGridPosterCard(
-                        video = video,
-                        progress = progressMap[video.id],
-                        onClick = { onOpenDetails(video) }
-                    )
+                items(
+                    items = filteredEntries,
+                    key = { "grid_${it.stableId}" },
+                    contentType = { if (it is CatalogEntry.Series) "series_grid_card" else "video_grid_card" }
+                ) { entry ->
+                    when (entry) {
+                        is CatalogEntry.Series -> {
+                            SeriesGridPosterCard(
+                                series = entry.group,
+                                onClick = { onOpenSeries(entry.group) }
+                            )
+                        }
+                        is CatalogEntry.Movie -> {
+                            VideoGridPosterCard(
+                                video = entry.video,
+                                progress = progressMap[entry.video.id],
+                                onClick = { onOpenDetails(entry.video) }
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun SeriesGridPosterCard(
+    series: SeriesGroup,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cover = series.coverVideo
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(ElevatedSlate)
+            .border(1.dp, SubtleBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .testTag("grid_series_card_${series.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 10f)
+                .background(CardSurfaceHigh)
+        ) {
+            VideoThumbnail(
+                thumbnailUrl = cover.thumbnailLink,
+                contentDescription = series.title,
+                videoId = cover.id,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, ObsidianBlack.copy(alpha = 0.7f))
+                        )
+                    )
+            )
+            Surface(
+                color = CineRed,
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+            ) {
+                Text(
+                    text = "SERIES",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrispWhite,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(ObsidianBlack.copy(alpha = 0.8f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "${series.episodeCount} Eps",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CrispWhite
+                )
+            }
+        }
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(
+                text = series.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = CrispWhite,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (series.seasonCount > 1) {
+                    "${series.seasonCount} Seasons • ${series.episodeCount} Episodes"
+                } else {
+                    "${series.episodeCount} Episodes"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = SoftSilver,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -253,6 +401,15 @@ fun VideoGridPosterCard(
                 contentDescription = video.title,
                 videoId = video.id,
                 modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, ObsidianBlack.copy(alpha = 0.65f))
+                        )
+                    )
             )
             Box(
                 modifier = Modifier

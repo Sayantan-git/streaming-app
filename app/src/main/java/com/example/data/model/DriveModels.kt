@@ -159,10 +159,12 @@ data class ServerVideo(
 ) {
     fun toDriveVideo(): DriveVideo {
         val fileId = driveFileId.ifBlank { id }
+        val sourceName = rawName.ifBlank { title }
+        val prettyTitle = cleanVideoTitle(sourceName).ifBlank { title }.ifBlank { sourceName }
         return DriveVideo(
             id = fileId,
-            rawName = rawName.ifBlank { title },
-            title = title,
+            rawName = sourceName,
+            title = prettyTitle.take(280),
             mimeType = mimeType.ifBlank { "video/mp4" },
             sizeBytes = sizeBytes,
             thumbnailLink = thumbnailLink,
@@ -259,16 +261,152 @@ fun DriveFileDto.toDriveVideo(): DriveVideo {
     )
 }
 
-fun cleanVideoTitle(fileName: String): String {
-    val withoutExt = fileName.replace(
-        Regex("\\.(mp4|mkv|mov|webm|avi|m4v|3gp)$", RegexOption.IGNORE_CASE),
-        ""
-    )
-    return withoutExt
-        .replace('_', ' ')
-        .replace(Regex("\\.(?=[^\\d])"), " ")
+private val VIDEO_EXT_REGEX = Regex("\\.(mp4|mkv|mov|webm|avi|m4v|3gp|ts|flv|wmv|mpg|mpeg)$", RegexOption.IGNORE_CASE)
+private val URL_PREFIX_REGEX = Regex("^((www\\.[a-z0-9.-]+\\.[a-z]{2,})|(@[a-z0-9_]+))\\s*[-|_•:]?\\s*", RegexOption.IGNORE_CASE)
+private val BRACKET_TAG_REGEX = Regex("\\[[^\\]]*]")
+private val PAREN_YEAR_REGEX = Regex("\\(((?:19[3-9]\\d)|(?:20[0-2]\\d))\\)")
+private val PAREN_NON_YEAR_TECH_REGEX = Regex(
+    "\\((?:[^)]*(?:1080p|720p|2160p|480p|360p|4k|8k|uhd|hdr|bluray|bdrip|brrip|web-dl|webrip|hdrip|x264|x265|h\\.?264|h\\.?265|hevc|10bit|aac|ddp|atmos|dual|esub|yts|yify|rarbg|psa|neo[\\s._\\-]*noir)[^)]*)\\)",
+    RegexOption.IGNORE_CASE
+)
+private val COMPOUND_TAG_REGEX = Regex(
+    "(?i)(?<=^|[\\s._\\-(\\[|])(?:neo[\\s._\\-]*noir|x26[45]|h\\.?26[45]|hevc|10bit|8bit|web[-.\\s]?dl|web[-.\\s]?rip|blu[-.\\s]?ray|dts[-.\\s]?hd|ddp?\\d(?:\\.\\d)?|hdr10\\+?)(?=$|[\\s._\\-)\\]|])"
+)
+private val TRAILING_GROUP_REGEX = Regex("\\s+-[a-z0-9]{2,12}$", RegexOption.IGNORE_CASE)
+private val EPISODE_CODE_REGEX = Regex("^S\\d{1,2}E\\d{1,3}(?:-?E?\\d{1,3})?$", RegexOption.IGNORE_CASE)
+private val ROMAN_NUMERAL_REGEX = Regex("^(II|III|IV|VI|VII|VIII|IX|XI|XII)$", RegexOption.IGNORE_CASE)
+
+private val NOISE_TOKENS = setOf(
+    "2160p", "1440p", "1080p", "720p", "540p", "480p", "360p", "240p",
+    "4k", "8k", "uhd", "fhd", "qhd",
+    "hdr", "hdr10", "hdr10plus", "dovi", "dolby", "vision", "atmos", "truehd",
+    "bluray", "bdrip", "brrip", "webrip", "webdl", "hdrip", "dvdrip", "hdtv", "camrip", "hdcam", "telesync",
+    "x264", "x265", "h264", "h265", "hevc", "avc", "av1", "vp9", "xvid", "divx",
+    "10bit", "8bit", "6ch", "2ch", "aac", "ac3", "eac3", "dts", "ddp5", "ddp2", "dd5", "dd2", "flac", "mp3",
+    "dual", "audio", "multi", "esub", "esubs", "msub", "msubs", "subs", "hc", "hardsub",
+    "repack", "proper", "yify", "yts", "rarbg", "psa", "galaxyrg", "pahe", "evo", "ntb", "sparks", "flux",
+    "fgt", "cmrg", "qxr", "tigole", "neonoir", "amzn", "dsnp", "atvp", "hmax", "nf", "mx", "web"
+)
+
+private val SMALL_CONNECTOR_WORDS = setOf(
+    "a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "vs", "with"
+)
+
+fun stripReleaseNoiseTags(text: String): String {
+    if (text.isBlank()) return ""
+    return text
+        .replace(BRACKET_TAG_REGEX, " ")
+        .replace(PAREN_NON_YEAR_TECH_REGEX, " ")
+        .replace(COMPOUND_TAG_REGEX, " ")
+        .replace(Regex("\\(\\s*\\)|\\[\\s*]"), " ")
+        .replace(Regex("[\\s._]+"), " ")
+        .replace(Regex("(^[-:|]+\\s*|\\s*[-:|]+$)"), "")
         .replace(Regex("\\s+"), " ")
         .trim()
+}
+
+fun cleanVideoTitle(fileName: String): String {
+    if (fileName.isBlank()) return ""
+
+    var working = fileName.trim()
+        .replace(VIDEO_EXT_REGEX, "")
+        .replace(URL_PREFIX_REGEX, "")
+
+    // Extract clean release year from (2024) before stripping technical tags
+    val parenYearMatch = PAREN_YEAR_REGEX.find(working)
+    var extractedYear = parenYearMatch?.groupValues?.getOrNull(1)
+    if (parenYearMatch != null) {
+        working = working.removeRange(parenYearMatch.range)
+    }
+
+    working = working
+        .replace(BRACKET_TAG_REGEX, " ")
+        .replace(PAREN_NON_YEAR_TECH_REGEX, " ")
+        .replace(COMPOUND_TAG_REGEX, " ")
+        .replace(Regex("\\(\\s*\\)|\\[\\s*]"), " ")
+        .replace('_', ' ')
+        .replace('.', ' ')
+        .replace(TRAILING_GROUP_REGEX, "")
+        .replace(Regex("\\s+-\\s+"), " - ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    val rawTokens = working.split(' ').filter { it.isNotBlank() }
+    val filteredTokens = rawTokens.filter { token ->
+        val normalized = token.trim('-', '(', ')', ',', ':')
+        normalized.isNotBlank() && !NOISE_TOKENS.contains(normalized.lowercase(Locale.US))
+    }.toMutableList()
+
+    // Check if trailing token is a standalone release year (1930..2029) with title words before it
+    if (extractedYear == null && filteredTokens.size >= 2) {
+        val lastClean = filteredTokens.last().trim('(', ')')
+        val yearInt = lastClean.toIntOrNull()
+        if (lastClean.length == 4 && yearInt != null && yearInt in 1930..2029) {
+            extractedYear = lastClean
+            filteredTokens.removeAt(filteredTokens.lastIndex)
+        }
+    }
+
+    // Strip dangling punctuation / trailing hyphens left after tag removal
+    while (filteredTokens.isNotEmpty() && filteredTokens.last().all { it == '-' || it == ':' || it == '|' }) {
+        filteredTokens.removeAt(filteredTokens.lastIndex)
+    }
+    while (filteredTokens.isNotEmpty() && filteredTokens.first().all { it == '-' || it == ':' || it == '|' }) {
+        filteredTokens.removeAt(0)
+    }
+
+    val finalTokens = if (filteredTokens.isNotEmpty()) {
+        filteredTokens
+    } else {
+        rawTokens.ifEmpty { listOf(fileName.replace(VIDEO_EXT_REGEX, "")) }
+    }
+
+    val formattedTitle = finalTokens.mapIndexed { index, token ->
+        formatTitleToken(
+            token = token,
+            isFirst = index == 0,
+            isLast = index == finalTokens.lastIndex
+        )
+    }.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+
+    return if (extractedYear != null && !formattedTitle.contains(extractedYear)) {
+        "$formattedTitle ($extractedYear)"
+    } else {
+        formattedTitle
+    }
+}
+
+private fun formatTitleToken(token: String, isFirst: Boolean, isLast: Boolean): String {
+    if (token.isBlank()) return ""
+    if (EPISODE_CODE_REGEX.matches(token)) return token.uppercase(Locale.US)
+    if (ROMAN_NUMERAL_REGEX.matches(token)) return token.uppercase(Locale.US)
+
+    val lower = token.lowercase(Locale.US)
+    if (!isFirst && !isLast && SMALL_CONNECTOR_WORDS.contains(lower)) {
+        return lower
+    }
+
+    val hasMixedCase = token.any { it.isLowerCase() } && token.any { it.isUpperCase() }
+    val isAllCapsWord = token.length >= 2 && token.all { !it.isLetter() || it.isUpperCase() }
+    val isAllLowerWord = token.all { !it.isLetter() || it.isLowerCase() }
+
+    return when {
+        hasMixedCase -> token
+        isAllCapsWord || isAllLowerWord -> {
+            token.split('-').joinToString("-") { part ->
+                part.replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
+                }.let { capitalized ->
+                    if (part.length > 1 && part.all { !it.isLetter() || it.isUpperCase() }) {
+                        part[0].uppercaseChar() + part.substring(1).lowercase(Locale.US)
+                    } else {
+                        capitalized
+                    }
+                }
+            }
+        }
+        else -> token
+    }
 }
 
 fun formatDuration(ms: Long): String {

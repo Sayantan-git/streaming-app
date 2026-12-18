@@ -43,6 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -52,8 +56,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.CatalogEntry
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveVideo
+import com.example.data.model.SeriesGroup
+import com.example.data.model.SeriesGrouping
 import com.example.data.model.WatchProgress
 import com.example.ui.ContinueWatchingEntry
 import com.example.ui.DriveConnectionState
@@ -61,6 +68,7 @@ import com.example.ui.LibraryFeedState
 import com.example.ui.components.CinemaVideoRailCard
 import com.example.ui.components.DriveConsentPromptCard
 import com.example.ui.components.FeaturedHeroCard
+import com.example.ui.components.SeriesRailCard
 import com.example.ui.theme.CardSurface
 import com.example.ui.theme.CineRed
 import com.example.ui.theme.CrispWhite
@@ -90,12 +98,27 @@ fun HomeScreen(
     onOpenDetails: (DriveVideo) -> Unit,
     onToggleWatchlist: (DriveVideo) -> Unit,
     onDismissContinueWatching: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    catalogEntries: List<CatalogEntry>? = null,
+    onOpenSeries: (SeriesGroup) -> Unit = {}
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBlack)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            CineRed.copy(alpha = 0.14f),
+                            ElevatedSlate.copy(alpha = 0.25f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.5f, 0f),
+                        radius = size.width * 1.15f
+                    )
+                )
+            }
     ) {
         HomeTopHeader(
             activeProfile = activeProfile,
@@ -116,6 +139,9 @@ fun HomeScreen(
         }
 
         val readyVideos = (libraryState as? LibraryFeedState.Ready)?.videos.orEmpty()
+        val resolvedCatalogEntries = remember(catalogEntries, readyVideos) {
+            catalogEntries ?: SeriesGrouping.groupCatalog(readyVideos)
+        }
         if (readyVideos.isNotEmpty()) {
             if (connectionState is DriveConnectionState.NeedsConsent || connectionState is DriveConnectionState.Error) {
                 PlaybackAccessBanner(
@@ -129,12 +155,14 @@ fun HomeScreen(
             }
             NetflixHomeCatalog(
                 videos = readyVideos,
+                catalogEntries = resolvedCatalogEntries,
                 continueWatching = continueWatching,
                 myListVideos = myListVideos,
                 watchlistIds = watchlistIds,
                 progressMap = progressMap,
                 onPlayVideo = onPlayVideo,
                 onOpenDetails = onOpenDetails,
+                onOpenSeries = onOpenSeries,
                 onToggleWatchlist = onToggleWatchlist,
                 onDismissContinueWatching = onDismissContinueWatching
             )
@@ -397,33 +425,75 @@ private fun HomeTopHeader(
 @Composable
 private fun NetflixHomeCatalog(
     videos: List<DriveVideo>,
+    catalogEntries: List<CatalogEntry>,
     continueWatching: List<ContinueWatchingEntry>,
     myListVideos: List<DriveVideo>,
     watchlistIds: Set<String>,
     progressMap: Map<String, WatchProgress>,
     onPlayVideo: (DriveVideo, Long) -> Unit,
     onOpenDetails: (DriveVideo) -> Unit,
+    onOpenSeries: (SeriesGroup) -> Unit,
     onToggleWatchlist: (DriveVideo) -> Unit,
     onDismissContinueWatching: (String) -> Unit
 ) {
+    val seriesByVideoId = remember(catalogEntries) {
+        buildMap {
+            catalogEntries.filterIsInstance<CatalogEntry.Series>().forEach { entry ->
+                entry.group.episodes.forEach { ep -> put(ep.video.id, entry.group) }
+            }
+        }
+    }
     val featured = remember(videos, continueWatching) {
         continueWatching.firstOrNull()?.video
             ?: videos.firstOrNull { !it.thumbnailLink.isNullOrBlank() && (it.width >= 1260 || it.height >= 700) }
             ?: videos.first()
     }
-    val hdAnd4k = remember(videos) {
-        videos.filter { it.width >= 1260 || it.height >= 700 }
+    val featuredSeries = remember(featured, seriesByVideoId) {
+        seriesByVideoId[featured.id]
     }
-    val longForm = remember(videos) {
-        videos.filter { it.durationMs >= 10 * 60 * 1000L }
+    val seriesEntries = remember(catalogEntries) {
+        catalogEntries.filterIsInstance<CatalogEntry.Series>()
     }
-    val shortClips = remember(videos) {
-        videos.filter { it.durationMs in 1L until (10 * 60 * 1000L) }
+    val hdAnd4kEntries = remember(catalogEntries) {
+        catalogEntries.filter { entry ->
+            when (entry) {
+                is CatalogEntry.Movie -> entry.video.width >= 1260 || entry.video.height >= 700
+                is CatalogEntry.Series -> entry.group.episodes.any { it.video.width >= 1260 || it.video.height >= 700 }
+            }
+        }
     }
-    val folderRails = remember(videos) {
-        videos.filter { !it.folderName.isNullOrBlank() }
-            .groupBy { it.folderName!! }
+    val longFormEntries = remember(catalogEntries) {
+        catalogEntries.filter { entry ->
+            when (entry) {
+                is CatalogEntry.Movie -> entry.video.durationMs >= 10 * 60 * 1000L
+                is CatalogEntry.Series -> entry.group.episodes.any { it.video.durationMs >= 10 * 60 * 1000L }
+            }
+        }
+    }
+    val shortClipEntries = remember(catalogEntries) {
+        catalogEntries.filter { entry ->
+            entry is CatalogEntry.Movie && entry.video.durationMs in 1L until (10 * 60 * 1000L)
+        }
+    }
+    val seriesTitleKeys = remember(seriesEntries) {
+        seriesEntries.map { it.title.trim().lowercase() }.toSet()
+    }
+    val folderRails = remember(catalogEntries, seriesTitleKeys) {
+        catalogEntries
+            .mapNotNull { entry ->
+                val folderName = when (entry) {
+                    is CatalogEntry.Movie -> entry.video.folderName
+                    is CatalogEntry.Series -> entry.group.folderName
+                }?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                folderName to entry
+            }
+            .groupBy({ it.first }, { it.second })
             .entries
+            .filter { (folderTitle, entriesInFolder) ->
+                !(entriesInFolder.size == 1 &&
+                    entriesInFolder.first() is CatalogEntry.Series &&
+                    seriesTitleKeys.contains(folderTitle.trim().lowercase()))
+            }
             .sortedBy { it.key.lowercase() }
     }
 
@@ -448,7 +518,14 @@ private fun NetflixHomeCatalog(
                     inWatchlist = watchlistIds.contains(featured.id),
                     onPlayClick = { onPlayVideo(featured, resumeMs) },
                     onToggleWatchlist = { onToggleWatchlist(featured) },
-                    onDetailsClick = { onOpenDetails(featured) },
+                    onDetailsClick = {
+                        if (featuredSeries != null) {
+                            onOpenSeries(featuredSeries)
+                        } else {
+                            onOpenDetails(featured)
+                        }
+                    },
+                    seriesGroup = featuredSeries,
                     modifier = Modifier.widthIn(max = 820.dp)
                 )
             }
@@ -464,6 +541,20 @@ private fun NetflixHomeCatalog(
                             onClick = { onPlayVideo(entry.video, entry.progress.positionMs) },
                             onPlayDirect = { onPlayVideo(entry.video, entry.progress.positionMs) },
                             onDismissProgress = { onDismissContinueWatching(entry.video.id) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (seriesEntries.isNotEmpty()) {
+            item(key = "series_rail", contentType = "rail") {
+                VideoRailSection(title = "Series & Shows") {
+                    items(seriesEntries, key = { "serrail_${it.stableId}" }, contentType = { "series_card" }) { entry ->
+                        SeriesRailCard(
+                            series = entry.group,
+                            progressMap = progressMap,
+                            onClick = { onOpenSeries(entry.group) }
                         )
                     }
                 }
@@ -490,90 +581,138 @@ private fun NetflixHomeCatalog(
 
         item(key = "recently_added", contentType = "rail") {
             VideoRailSection(title = "In Stock on Server") {
-                items(videos.take(20), key = { "recent_${it.id}" }, contentType = { "video_card" }) { video ->
-                    CinemaVideoRailCard(
-                        video = video,
-                        progress = progressMap[video.id],
-                        onClick = { onOpenDetails(video) },
-                        onPlayDirect = {
-                            val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
-                            onPlayVideo(video, pos)
-                        }
+                items(
+                    items = catalogEntries.take(20),
+                    key = { "recent_${it.stableId}" },
+                    contentType = { if (it is CatalogEntry.Series) "series_card" else "video_card" }
+                ) { entry ->
+                    CatalogEntryCard(
+                        entry = entry,
+                        railPrefix = "recent",
+                        progressMap = progressMap,
+                        onPlayVideo = onPlayVideo,
+                        onOpenDetails = onOpenDetails,
+                        onOpenSeries = onOpenSeries
                     )
                 }
             }
         }
 
-        if (hdAnd4k.isNotEmpty()) {
+        if (hdAnd4kEntries.isNotEmpty()) {
             item(key = "hd_4k_rail", contentType = "rail") {
                 VideoRailSection(title = "4K & HD Cinema") {
-                    items(hdAnd4k, key = { "hd_${it.id}" }, contentType = { "video_card" }) { video ->
-                        CinemaVideoRailCard(
-                            video = video,
-                            progress = progressMap[video.id],
-                            onClick = { onOpenDetails(video) },
-                            onPlayDirect = {
-                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
-                                onPlayVideo(video, pos)
-                            }
+                    items(
+                        items = hdAnd4kEntries,
+                        key = { "hd_${it.stableId}" },
+                        contentType = { if (it is CatalogEntry.Series) "series_card" else "video_card" }
+                    ) { entry ->
+                        CatalogEntryCard(
+                            entry = entry,
+                            railPrefix = "hd",
+                            progressMap = progressMap,
+                            onPlayVideo = onPlayVideo,
+                            onOpenDetails = onOpenDetails,
+                            onOpenSeries = onOpenSeries
                         )
                     }
                 }
             }
         }
 
-        if (longForm.isNotEmpty()) {
+        if (longFormEntries.isNotEmpty()) {
             item(key = "long_form_rail", contentType = "rail") {
                 VideoRailSection(title = "Feature Length") {
-                    items(longForm, key = { "long_${it.id}" }, contentType = { "video_card" }) { video ->
-                        CinemaVideoRailCard(
-                            video = video,
-                            progress = progressMap[video.id],
-                            onClick = { onOpenDetails(video) },
-                            onPlayDirect = {
-                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
-                                onPlayVideo(video, pos)
-                            }
+                    items(
+                        items = longFormEntries,
+                        key = { "long_${it.stableId}" },
+                        contentType = { if (it is CatalogEntry.Series) "series_card" else "video_card" }
+                    ) { entry ->
+                        CatalogEntryCard(
+                            entry = entry,
+                            railPrefix = "long",
+                            progressMap = progressMap,
+                            onPlayVideo = onPlayVideo,
+                            onOpenDetails = onOpenDetails,
+                            onOpenSeries = onOpenSeries
                         )
                     }
                 }
             }
         }
 
-        if (shortClips.isNotEmpty()) {
+        if (shortClipEntries.isNotEmpty()) {
             item(key = "short_clips_rail", contentType = "rail") {
                 VideoRailSection(title = "Clips & Quick Watch") {
-                    items(shortClips, key = { "clip_${it.id}" }, contentType = { "video_card" }) { video ->
-                        CinemaVideoRailCard(
-                            video = video,
-                            progress = progressMap[video.id],
-                            onClick = { onOpenDetails(video) },
-                            onPlayDirect = {
-                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
-                                onPlayVideo(video, pos)
-                            }
+                    items(
+                        items = shortClipEntries,
+                        key = { "clip_${it.stableId}" },
+                        contentType = { "video_card" }
+                    ) { entry ->
+                        CatalogEntryCard(
+                            entry = entry,
+                            railPrefix = "clip",
+                            progressMap = progressMap,
+                            onPlayVideo = onPlayVideo,
+                            onOpenDetails = onOpenDetails,
+                            onOpenSeries = onOpenSeries
                         )
                     }
                 }
             }
         }
 
-        folderRails.forEach { (folderTitle, folderVideos) ->
+        folderRails.forEach { (folderTitle, entriesInFolder) ->
             item(key = "folder_rail_$folderTitle", contentType = "rail") {
                 VideoRailSection(title = folderTitle) {
-                    items(folderVideos, key = { "fld_${folderTitle}_${it.id}" }, contentType = { "video_card" }) { video ->
-                        CinemaVideoRailCard(
-                            video = video,
-                            progress = progressMap[video.id],
-                            onClick = { onOpenDetails(video) },
-                            onPlayDirect = {
-                                val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
-                                onPlayVideo(video, pos)
-                            }
+                    items(
+                        items = entriesInFolder,
+                        key = { "fld_${folderTitle}_${it.stableId}" },
+                        contentType = { if (it is CatalogEntry.Series) "series_card" else "video_card" }
+                    ) { entry ->
+                        CatalogEntryCard(
+                            entry = entry,
+                            railPrefix = "fld_${folderTitle.lowercase().replace(' ', '_')}",
+                            progressMap = progressMap,
+                            onPlayVideo = onPlayVideo,
+                            onOpenDetails = onOpenDetails,
+                            onOpenSeries = onOpenSeries
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CatalogEntryCard(
+    entry: CatalogEntry,
+    railPrefix: String,
+    progressMap: Map<String, WatchProgress>,
+    onPlayVideo: (DriveVideo, Long) -> Unit,
+    onOpenDetails: (DriveVideo) -> Unit,
+    onOpenSeries: (SeriesGroup) -> Unit
+) {
+    when (entry) {
+        is CatalogEntry.Series -> {
+            SeriesRailCard(
+                series = entry.group,
+                progressMap = progressMap,
+                onClick = { onOpenSeries(entry.group) },
+                cardTestTag = "series_card_${railPrefix}_${entry.group.id}"
+            )
+        }
+        is CatalogEntry.Movie -> {
+            val video = entry.video
+            CinemaVideoRailCard(
+                video = video,
+                progress = progressMap[video.id],
+                onClick = { onOpenDetails(video) },
+                onPlayDirect = {
+                    val pos = progressMap[video.id]?.takeIf { !it.completed }?.positionMs ?: 0L
+                    onPlayVideo(video, pos)
+                }
+            )
         }
     }
 }
@@ -584,16 +723,32 @@ private fun VideoRailSection(
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = CrispWhite,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(CineRed)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = CrispWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             content = content
         )
     }

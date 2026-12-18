@@ -12,10 +12,13 @@ import com.example.data.drive.DriveAuthExpiredException
 import com.example.data.drive.DriveRepository
 import com.example.data.firestore.ServerLibraryRepository
 import com.example.data.firestore.WatchDataRepository
+import com.example.data.model.CatalogEntry
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveFolder
 import com.example.data.model.DriveFolderContents
 import com.example.data.model.DriveVideo
+import com.example.data.model.SeriesGroup
+import com.example.data.model.SeriesGrouping
 import com.example.data.model.ServerConfig
 import com.example.data.model.ServerFolder
 import com.example.data.model.WatchProgress
@@ -136,6 +139,8 @@ class CineDriveViewModel(
     private val _detailVideo = MutableStateFlow<DriveVideo?>(null)
     val detailVideo: StateFlow<DriveVideo?> = _detailVideo.asStateFlow()
 
+    private val _selectedSeriesId = MutableStateFlow<String?>(null)
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -237,6 +242,32 @@ class CineDriveViewModel(
         initialValue = LibraryFeedState.Loading
     )
 
+    val catalogEntries: StateFlow<List<CatalogEntry>> = combine(
+        libraryState,
+        serverFolders
+    ) { lib, folders ->
+        val videos = (lib as? LibraryFeedState.Ready)?.videos.orEmpty()
+        SeriesGrouping.groupCatalog(videos, folders)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = emptyList()
+    )
+
+    val selectedSeries: StateFlow<SeriesGroup?> = combine(
+        catalogEntries,
+        _selectedSeriesId
+    ) { entries, seriesId ->
+        if (seriesId == null) null
+        else entries.filterIsInstance<CatalogEntry.Series>()
+            .firstOrNull { it.group.id == seriesId }
+            ?.group
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = null
+    )
+
     val isUsingSharedServerCatalog: StateFlow<Boolean> = serverVideos
         .map { it.isNotEmpty() }
         .stateIn(
@@ -264,11 +295,12 @@ class CineDriveViewModel(
                     vid.parents.contains(currentFolderId)
                 }
             }
+            val sortedVideos = SeriesGrouping.sortVideosForFolderDisplay(childVideos, folders)
             FolderBrowserState.Ready(
                 DriveFolderContents(
                     folderId = currentFolderId,
                     folders = childFolders,
-                    videos = childVideos
+                    videos = sortedVideos
                 )
             )
         } else if (!serverLoaded) {
@@ -766,13 +798,19 @@ class CineDriveViewModel(
         _personalFolderBrowserState.value = FolderBrowserState.Loading
         driveRepository.fetchFolderContents(effectiveFolderId).fold(
             onSuccess = { contents ->
-                _personalFolderBrowserState.value = FolderBrowserState.Ready(contents)
+                _personalFolderBrowserState.value = FolderBrowserState.Ready(
+                    contents.copy(videos = SeriesGrouping.sortVideosForFolderDisplay(contents.videos))
+                )
             },
             onFailure = { err ->
                 if (err is DriveAuthExpiredException) {
                     if (ensureFreshAccessToken(context) != null) {
                         driveRepository.fetchFolderContents(effectiveFolderId).fold(
-                            onSuccess = { _personalFolderBrowserState.value = FolderBrowserState.Ready(it) },
+                            onSuccess = { contents ->
+                                _personalFolderBrowserState.value = FolderBrowserState.Ready(
+                                    contents.copy(videos = SeriesGrouping.sortVideosForFolderDisplay(contents.videos))
+                                )
+                            },
                             onFailure = { retryErr ->
                                 _personalFolderBrowserState.value = FolderBrowserState.Error(
                                     retryErr.localizedMessage ?: "Failed to load folder"
@@ -799,6 +837,15 @@ class CineDriveViewModel(
 
     fun showVideoDetails(video: DriveVideo?) {
         _detailVideo.value = video
+    }
+
+    fun openSeries(seriesId: String) {
+        _detailVideo.value = null
+        _selectedSeriesId.value = seriesId
+    }
+
+    fun closeSeries() {
+        _selectedSeriesId.value = null
     }
 
     fun toggleWatchlist(video: DriveVideo) {
@@ -855,6 +902,16 @@ class CineDriveViewModel(
     }
 
     fun buildPlaybackQueueFor(video: DriveVideo): List<DriveVideo> {
+        val matchingSeries = catalogEntries.value
+            .filterIsInstance<CatalogEntry.Series>()
+            .firstOrNull { entry -> entry.group.episodes.any { it.video.id == video.id } }
+        if (matchingSeries != null) {
+            val orderedEpisodes = matchingSeries.group.episodes.map { it.video }
+            val startIndex = orderedEpisodes.indexOfFirst { it.id == video.id }
+            if (startIndex >= 0) {
+                return orderedEpisodes.drop(startIndex)
+            }
+        }
         val folderVideos = (folderBrowserState.value as? FolderBrowserState.Ready)?.contents?.videos.orEmpty()
         val libVideos = (libraryState.value as? LibraryFeedState.Ready)?.videos.orEmpty()
         val sourceList = if (folderVideos.any { it.id == video.id }) folderVideos else libVideos

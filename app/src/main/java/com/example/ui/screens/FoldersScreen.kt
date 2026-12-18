@@ -32,9 +32,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -272,22 +276,22 @@ fun FolderVideoListRow(
 ) {
     Surface(
         color = CardSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SubtleBorder),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("folder_video_row_${video.id}")
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .width(128.dp)
-                    .height(74.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .width(136.dp)
+                    .height(78.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(CardSurfaceHigh)
             ) {
                 VideoThumbnail(
@@ -296,6 +300,31 @@ fun FolderVideoListRow(
                     videoId = video.id,
                     modifier = Modifier.fillMaxSize()
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, ObsidianBlack.copy(alpha = 0.6f))
+                            )
+                        )
+                )
+                if (video.durationMs > 0L) {
+                    Surface(
+                        color = ObsidianBlack.copy(alpha = 0.82f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = video.formattedDuration,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CrispWhite,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 if (progress != null && progress.positionMs > 0L && progress.durationMs > 0L) {
                     LinearProgressIndicator(
                         progress = { progress.progressFraction },
@@ -309,7 +338,7 @@ fun FolderVideoListRow(
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -325,13 +354,11 @@ fun FolderVideoListRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     QualityBadge(label = video.qualityBadge)
-                    if (video.durationMs > 0L) {
-                        Text(
-                            text = video.formattedDuration,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SoftSilver
-                        )
-                    }
+                    Text(
+                        text = video.formatBadge,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SoftSilver
+                    )
                     if (video.formattedSize.isNotBlank()) {
                         Text(
                             text = "• ${video.formattedSize}",
@@ -346,11 +373,20 @@ fun FolderVideoListRow(
                 onClick = onPlayClick,
                 modifier = Modifier.testTag("folder_play_${video.id}")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Play ${video.title}",
-                    tint = CrispWhite
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(CineRed.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play ${video.title}",
+                        tint = CineRed,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
