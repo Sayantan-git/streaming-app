@@ -15,6 +15,19 @@ data class DriveFileListResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class DrivePermissionDto(
+    val id: String = "",
+    val type: String = "",
+    val role: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class CreatePermissionRequest(
+    val role: String = "reader",
+    val type: String = "anyone"
+)
+
+@JsonClass(generateAdapter = true)
 data class DriveFileDto(
     val id: String = "",
     val name: String = "",
@@ -24,7 +37,9 @@ data class DriveFileDto(
     val modifiedTime: String? = null,
     val createdTime: String? = null,
     val parents: List<String>? = null,
-    val videoMediaMetadata: VideoMediaMetadataDto? = null
+    val videoMediaMetadata: VideoMediaMetadataDto? = null,
+    val shared: Boolean? = null,
+    val permissions: List<DrivePermissionDto>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -52,7 +67,8 @@ data class DriveVideo(
     val height: Int,
     val modifiedTime: String?,
     val parents: List<String>,
-    val folderName: String? = null
+    val folderName: String? = null,
+    val publicStreamable: Boolean = false
 ) {
     val streamUrl: String
         get() = "https://www.googleapis.com/drive/v3/files/$id?alt=media&supportsAllDrives=true&acknowledgeAbuse=true"
@@ -87,6 +103,99 @@ data class DriveFolderContents(
     val folders: List<DriveFolder>,
     val videos: List<DriveVideo>
 )
+
+data class ServerFolderDraft(
+    val folderId: String,
+    val name: String,
+    val parentId: String,
+    val modifiedTime: String?
+)
+
+data class DriveCatalogScanResult(
+    val rootFolderId: String,
+    val rootFolderName: String,
+    val scanAllDrive: Boolean,
+    val folders: List<ServerFolderDraft>,
+    val videos: List<DriveVideo>
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ServerConfig(
+    @DocumentId val id: String = "",
+    val adminUid: String = "",
+    val serverName: String = "CineDrive Server",
+    val rootFolderId: String = "root",
+    val rootFolderName: String = "All My Drive",
+    val scanAllDrive: Boolean = true,
+    val videoCount: Long = 0L,
+    val streamableCount: Long = 0L,
+    val visibility: String = "server_stock",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ServerVideo(
+    @DocumentId val id: String = "",
+    val driveFileId: String = "",
+    val rawName: String = "",
+    val title: String = "",
+    val mimeType: String = "",
+    val thumbnailLink: String? = null,
+    val sizeBytes: Long = 0L,
+    val durationMs: Long = 0L,
+    val width: Long = 0L,
+    val height: Long = 0L,
+    val modifiedTime: String? = null,
+    val parentFolderId: String? = null,
+    val folderName: String? = null,
+    val publicStreamable: Boolean = false,
+    val visibility: String = "server_stock",
+    val ownerUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDriveVideo(): DriveVideo {
+        val fileId = driveFileId.ifBlank { id }
+        return DriveVideo(
+            id = fileId,
+            rawName = rawName.ifBlank { title },
+            title = title,
+            mimeType = mimeType.ifBlank { "video/mp4" },
+            sizeBytes = sizeBytes,
+            thumbnailLink = thumbnailLink,
+            durationMs = durationMs,
+            width = width.toInt(),
+            height = height.toInt(),
+            modifiedTime = modifiedTime,
+            parents = listOfNotNull(parentFolderId),
+            folderName = folderName,
+            publicStreamable = publicStreamable
+        )
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ServerFolder(
+    @DocumentId val id: String = "",
+    val folderId: String = "",
+    val name: String = "",
+    val parentId: String = "root",
+    val modifiedTime: String? = null,
+    val visibility: String = "server_stock",
+    val ownerUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toDriveFolder(): DriveFolder = DriveFolder(
+        id = folderId.ifBlank { id },
+        name = name,
+        modifiedTime = modifiedTime
+    )
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -133,6 +242,7 @@ data class WatchlistItem(
 
 fun DriveFileDto.toDriveVideo(): DriveVideo {
     val cleanTitle = cleanVideoTitle(name)
+    val isAnyoneShared = permissions?.any { it.type.equals("anyone", ignoreCase = true) } == true
     return DriveVideo(
         id = id,
         rawName = name,
@@ -144,7 +254,8 @@ fun DriveFileDto.toDriveVideo(): DriveVideo {
         width = videoMediaMetadata?.width ?: 0,
         height = videoMediaMetadata?.height ?: 0,
         modifiedTime = modifiedTime,
-        parents = parents ?: emptyList()
+        parents = parents ?: emptyList(),
+        publicStreamable = isAnyoneShared
     )
 }
 

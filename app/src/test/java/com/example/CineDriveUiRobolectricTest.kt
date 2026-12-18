@@ -1,8 +1,11 @@
 package com.example
 
+import android.app.PendingIntent
+import android.content.Intent
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.compose.runtime.LaunchedEffect
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -20,8 +23,14 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveVideo
+import com.example.data.model.ServerConfig
+import com.example.data.prefs.PlayerPreferences
+import com.example.ui.DriveConnectionState
+import com.example.ui.LibraryFeedState
 import com.example.ui.ProfilesUiState
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MyListScreen
 import com.example.ui.screens.PlayerEngineController
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ProfileSelectionScreen
@@ -288,5 +297,111 @@ class CineDriveUiRobolectricTest {
 
         composeTestRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("classic_google_sign_in_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `home screen renders shared server stock immediately for other email accounts before drive consent`() {
+        val v1 = sampleMp4(id = "srv_1", title = "Server Stock Movie")
+        val v2 = sampleMkv(id = "srv_2", title = "Server Stock 4K")
+        var grantClicked = false
+
+        val dummyIntent = PendingIntent.getActivity(
+            ApplicationProvider.getApplicationContext(),
+            0,
+            Intent(),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        composeTestRule.setContent {
+            CineDriveTheme {
+                HomeScreen(
+                    activeProfile = CineProfile(id = "p1", name = "Friend Phone", avatarIndex = 1L, kidsMode = false),
+                    connectionState = DriveConnectionState.NeedsConsent(dummyIntent),
+                    libraryState = LibraryFeedState.Ready(listOf(v1, v2)),
+                    continueWatching = emptyList(),
+                    myListVideos = emptyList(),
+                    watchlistIds = emptySet(),
+                    progressMap = emptyMap(),
+                    isUsingSharedServer = true,
+                    isServerAdmin = false,
+                    isServerSyncing = false,
+                    onSwitchProfile = {},
+                    onGrantDriveAccess = { grantClicked = true },
+                    onRetryConnect = {},
+                    onRefreshLibrary = {},
+                    onPlayVideo = { _, _ -> },
+                    onOpenDetails = {},
+                    onToggleWatchlist = {},
+                    onDismissContinueWatching = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("hero_banner_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Server Stock Movie").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("playback_access_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("banner_allow_playback_button").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(grantClicked)
+    }
+
+    @Test
+    fun `my list screen shows host server sync and make streamable actions for server owner`() {
+        var syncClicked = false
+        var makeStreamableClicked = false
+        var scopeSelected: Boolean? = null
+
+        composeTestRule.setContent {
+            CineDriveTheme {
+                MyListScreen(
+                    activeProfile = CineProfile(id = "p_host", name = "Host", avatarIndex = 0L, kidsMode = false),
+                    userEmail = "sayantanb2000@gmail.com",
+                    userDisplayName = "Sayantan",
+                    connectionState = DriveConnectionState.Connected,
+                    isServerAdmin = true,
+                    serverConfig = ServerConfig(
+                        id = "main",
+                        serverName = "CineDrive Server",
+                        rootFolderId = "root",
+                        rootFolderName = "My Drive",
+                        scanAllDrive = true,
+                        videoCount = 12L,
+                        streamableCount = 4L
+                    ),
+                    isServerSyncing = false,
+                    isMakingStreamable = false,
+                    scanAllDrive = true,
+                    myListVideos = emptyList(),
+                    progressMap = emptyMap(),
+                    playerPrefs = PlayerPreferences(),
+                    onSwitchProfile = {},
+                    onSelectScanScope = { scopeSelected = it },
+                    onSyncServerNow = { syncClicked = true },
+                    onMakeAllStreamable = { makeStreamableClicked = true },
+                    onGrantDriveAccess = {},
+                    onSetDefaultSpeed = {},
+                    onSetAutoPlayNext = {},
+                    onOpenDetails = {},
+                    onPlayVideo = { _, _ -> },
+                    onSignOut = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("my_list_screen")
+            .performScrollToNode(hasTestTag("drive_server_card"))
+        composeTestRule.onNodeWithTag("drive_server_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("12 videos in stock • 4 ready for other phones (My Drive)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cinema Folder").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(false, scopeSelected)
+
+        composeTestRule.onNodeWithTag("sync_server_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("make_streamable_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(syncClicked)
+        assertTrue(makeStreamableClicked)
     }
 }

@@ -4,8 +4,10 @@ import com.example.data.auth.DriveTokenStore
 import com.example.data.drive.DriveApiService
 import com.example.data.drive.DriveAuthExpiredException
 import com.example.data.drive.DriveRepository
+import com.example.data.model.CreatePermissionRequest
 import com.example.data.model.DriveFileDto
 import com.example.data.model.DriveFileListResponse
+import com.example.data.model.DrivePermissionDto
 import com.example.data.model.VideoMediaMetadataDto
 import com.example.data.model.cleanVideoTitle
 import com.example.data.model.formatDuration
@@ -21,6 +23,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -121,6 +124,12 @@ class DriveRepositoryAndModelsTest {
                 fields: String,
                 supportsAllDrives: Boolean
             ): DriveFileDto = DriveFileDto(id = fileId)
+
+            override suspend fun createPermission(
+                fileId: String,
+                body: CreatePermissionRequest,
+                supportsAllDrives: Boolean
+            ): DrivePermissionDto = DrivePermissionDto(id = "perm_1", type = body.type, role = body.role)
         }
 
         val repo = DriveRepository(fakeApi)
@@ -161,6 +170,12 @@ class DriveRepositoryAndModelsTest {
                 fields: String,
                 supportsAllDrives: Boolean
             ): DriveFileDto = DriveFileDto(id = fileId)
+
+            override suspend fun createPermission(
+                fileId: String,
+                body: CreatePermissionRequest,
+                supportsAllDrives: Boolean
+            ): DrivePermissionDto = DrivePermissionDto(id = "perm_1", type = body.type, role = body.role)
         }
 
         val repo = DriveRepository(fakeApi)
@@ -225,5 +240,131 @@ class DriveRepositoryAndModelsTest {
 
         assertEquals("Bearer test_drive_token", runChain(googleReq).header("Authorization"))
         assertNull(runChain(thirdPartyReq).header("Authorization"))
+    }
+
+    @Test
+    fun `fetchAllDriveCatalog indexes full drive tree normalizes root and flags publicStreamable`() = runTest {
+        val fakeApi = object : DriveApiService {
+            override suspend fun listFiles(
+                query: String,
+                fields: String,
+                orderBy: String?,
+                pageSize: Int,
+                pageToken: String?,
+                supportsAllDrives: Boolean,
+                includeItemsFromAllDrives: Boolean
+            ): DriveFileListResponse {
+                return when {
+                    query.contains("mimeType = 'application/vnd.google-apps.folder'") -> DriveFileListResponse(
+                        files = listOf(
+                            DriveFileDto(
+                                id = "fld_action",
+                                name = "Action Movies",
+                                mimeType = DriveRepository.FOLDER_MIME_TYPE,
+                                parents = listOf("actual_root_id")
+                            ),
+                            DriveFileDto(
+                                id = "fld_4k",
+                                name = "4K Remux",
+                                mimeType = DriveRepository.FOLDER_MIME_TYPE,
+                                parents = listOf("fld_action")
+                            )
+                        )
+                    )
+                    query.contains("mimeType contains 'video/'") -> DriveFileListResponse(
+                        files = listOf(
+                            DriveFileDto(
+                                id = "v_public",
+                                name = "Mad_Max.2160p.mkv",
+                                mimeType = "video/x-matroska",
+                                parents = listOf("fld_4k"),
+                                modifiedTime = "2026-12-12T10:00:00Z",
+                                permissions = listOf(DrivePermissionDto(id = "anyoneWithLink", type = "anyone", role = "reader"))
+                            ),
+                            DriveFileDto(
+                                id = "v_private",
+                                name = "Private_Clip.mp4",
+                                mimeType = "video/mp4",
+                                parents = listOf("actual_root_id"),
+                                modifiedTime = "2026-12-11T10:00:00Z",
+                                permissions = listOf(DrivePermissionDto(id = "ownerPerm", type = "user", role = "owner"))
+                            )
+                        )
+                    )
+                    else -> DriveFileListResponse()
+                }
+            }
+
+            override suspend fun getFile(
+                fileId: String,
+                fields: String,
+                supportsAllDrives: Boolean
+            ): DriveFileDto = DriveFileDto(id = "actual_root_id", name = "My Drive")
+
+            override suspend fun createPermission(
+                fileId: String,
+                body: CreatePermissionRequest,
+                supportsAllDrives: Boolean
+            ): DrivePermissionDto = DrivePermissionDto(id = "perm_new", type = body.type, role = body.role)
+        }
+
+        val repo = DriveRepository(fakeApi)
+        val result = repo.fetchAllDriveCatalog(scanAllDrive = true)
+        assertTrue(result.isSuccess)
+        val scan = result.getOrThrow()
+
+        assertEquals(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID, scan.rootFolderId)
+        assertEquals(DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME, scan.rootFolderName)
+        assertEquals(2, scan.folders.size)
+        assertEquals(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID, scan.folders.first { it.folderId == "fld_action" }.parentId)
+        assertEquals(2, scan.videos.size)
+
+        val publicVid = scan.videos.first { it.id == "v_public" }
+        assertTrue(publicVid.publicStreamable)
+        assertEquals("4K Remux", publicVid.folderName)
+
+        val privateVid = scan.videos.first { it.id == "v_private" }
+        assertFalse(privateVid.publicStreamable)
+        assertNull(privateVid.folderName)
+        assertEquals(listOf(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID), privateVid.parents)
+    }
+
+    @Test
+    fun `makeFilesAnyoneReadable creates anyone reader permissions and counts successes`() = runTest {
+        val updatedIds = mutableListOf<String>()
+        val fakeApi = object : DriveApiService {
+            override suspend fun listFiles(
+                query: String,
+                fields: String,
+                orderBy: String?,
+                pageSize: Int,
+                pageToken: String?,
+                supportsAllDrives: Boolean,
+                includeItemsFromAllDrives: Boolean
+            ): DriveFileListResponse = DriveFileListResponse()
+
+            override suspend fun getFile(
+                fileId: String,
+                fields: String,
+                supportsAllDrives: Boolean
+            ): DriveFileDto = DriveFileDto(id = fileId)
+
+            override suspend fun createPermission(
+                fileId: String,
+                body: CreatePermissionRequest,
+                supportsAllDrives: Boolean
+            ): DrivePermissionDto {
+                assertEquals("anyone", body.type)
+                assertEquals("reader", body.role)
+                updatedIds += fileId
+                return DrivePermissionDto(id = "anyoneWithLink", type = body.type, role = body.role)
+            }
+        }
+
+        val repo = DriveRepository(fakeApi)
+        val result = repo.makeFilesAnyoneReadable(listOf("v1", "v2", "v1"))
+        assertTrue(result.isSuccess)
+        assertEquals(2, result.getOrThrow())
+        assertEquals(listOf("v1", "v2"), updatedIds)
     }
 }

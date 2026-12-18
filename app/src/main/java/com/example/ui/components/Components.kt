@@ -42,6 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,9 +83,18 @@ fun VideoThumbnail(
     thumbnailUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    highRes: Boolean = false
+    highRes: Boolean = false,
+    videoId: String? = null
 ) {
-    if (thumbnailUrl.isNullOrBlank()) {
+    var useDriveFallbackUrl by remember(thumbnailUrl, videoId) {
+        mutableStateOf(false)
+    }
+    val effectiveUrl = when {
+        !useDriveFallbackUrl && !thumbnailUrl.isNullOrBlank() -> thumbnailUrl
+        !videoId.isNullOrBlank() -> "https://drive.google.com/thumbnail?id=$videoId&sz=${if (highRes) "w720" else "w480"}"
+        else -> null
+    }
+    if (effectiveUrl.isNullOrBlank()) {
         Box(
             modifier = modifier.background(CardSurfaceHigh),
             contentAlignment = Alignment.Center
@@ -102,9 +115,9 @@ fun VideoThumbnail(
         }
     } else {
         val context = LocalContext.current
-        val request = androidx.compose.runtime.remember(context, thumbnailUrl, highRes) {
+        val request = androidx.compose.runtime.remember(context, effectiveUrl, highRes) {
             ImageRequest.Builder(context)
-                .data(thumbnailUrl)
+                .data(effectiveUrl)
                 .size(if (highRes) 720 else 420, if (highRes) 405 else 236)
                 .crossfade(150)
                 .build()
@@ -115,6 +128,11 @@ fun VideoThumbnail(
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             error = fallback,
+            onError = {
+                if (!useDriveFallbackUrl && !videoId.isNullOrBlank() && !thumbnailUrl.isNullOrBlank()) {
+                    useDriveFallbackUrl = true
+                }
+            },
             modifier = modifier.background(CardSurfaceHigh)
         )
     }
@@ -143,6 +161,7 @@ fun FeaturedHeroCard(
             thumbnailUrl = video.thumbnailLink,
             contentDescription = video.title,
             highRes = true,
+            videoId = video.id,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -339,6 +358,7 @@ fun CinemaVideoRailCard(
             VideoThumbnail(
                 thumbnailUrl = video.thumbnailLink,
                 contentDescription = video.title,
+                videoId = video.id,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -645,6 +665,7 @@ fun VideoDetailBottomSheet(
                     thumbnailUrl = video.thumbnailLink,
                     contentDescription = video.title,
                     highRes = true,
+                    videoId = video.id,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(

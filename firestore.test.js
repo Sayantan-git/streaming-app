@@ -8,11 +8,13 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_123";
-const BOB_UID = "bob_456";
+const ALICE_UID = "alice_admin_uid";
+const BOB_UID = "bob_viewer_uid";
+const ADMIN_EMAIL = "sayantanb2000@gmail.com";
 const PROFILE_A = "prof_main";
 const PROFILE_B = "prof_guest";
 const VIDEO_ID = "1aBcD_eFgHiJkLmN-01234";
+const FOLDER_ID = "1qkPPTKxjcVUZZqOnPF2pAso1jB5gthyi";
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -41,9 +43,12 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated users cannot read or write profiles, watchProgress, or watchlist", async () => {
+test("Unauthenticated users cannot read or write profiles, watchProgress, watchlist, or server catalog", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("profiles").get());
+  await assertFails(unauthDb.collection("serverConfig").doc("main").get());
+  await assertFails(unauthDb.collection("serverCatalog").where("visibility", "==", "server_stock").get());
+  await assertFails(unauthDb.collection("serverFolders").where("visibility", "==", "server_stock").get());
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("profiles").doc(PROFILE_A).set({
       name: "Alice",
@@ -172,4 +177,119 @@ test("Each profile keeps independent watchlists and cross-user access is denied"
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("profiles").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc(PROFILE_A).collection("watchlist").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc(PROFILE_A).collection("watchProgress").get());
+});
+
+test("Server admin publishes shared catalog and folders; other signed-in users can read stock but cannot mutate", async () => {
+  const adminDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "friend@example.com",
+    email_verified: true,
+  }).firestore();
+  const spoofDb = testEnv.authenticatedContext("spoof_uid", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  const created = new Date(Date.now() - 5000);
+
+  // Non-existent serverConfig read by Bob succeeds cleanly
+  await assertSucceeds(bobDb.collection("serverConfig").doc("main").get());
+
+  // Spoofed unverified admin email is rejected
+  await assertFails(
+    spoofDb.collection("serverConfig").doc("main").set({
+      adminUid: "spoof_uid",
+      serverName: "Spoof Server",
+      rootFolderId: "root",
+      rootFolderName: "All My Drive",
+      scanAllDrive: true,
+      videoCount: 1,
+      streamableCount: 1,
+      visibility: "server_stock",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin publishes serverConfig, serverFolders, and serverCatalog
+  await assertSucceeds(
+    adminDb.collection("serverConfig").doc("main").set({
+      adminUid: ALICE_UID,
+      serverName: "CineDrive Server",
+      rootFolderId: "root",
+      rootFolderName: "All My Drive",
+      scanAllDrive: true,
+      videoCount: 1,
+      streamableCount: 1,
+      visibility: "server_stock",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("serverFolders").doc(FOLDER_ID).set({
+      folderId: FOLDER_ID,
+      name: "Cinema Library",
+      parentId: "root",
+      modifiedTime: "2026-12-01T10:00:00Z",
+      visibility: "server_stock",
+      ownerUid: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("serverCatalog").doc(VIDEO_ID).set({
+      driveFileId: VIDEO_ID,
+      rawName: "Blade_Runner_2049.mkv",
+      title: "Blade Runner 2049",
+      mimeType: "video/x-matroska",
+      thumbnailLink: "https://lh3.googleusercontent.com/thumb123",
+      sizeBytes: 4200000000,
+      durationMs: 9800000,
+      width: 1920,
+      height: 1080,
+      modifiedTime: "2026-12-01T10:00:00Z",
+      parentFolderId: FOLDER_ID,
+      folderName: "Cinema Library",
+      publicStreamable: true,
+      visibility: "server_stock",
+      ownerUid: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Partial update preserving createdAt
+  await assertSucceeds(
+    adminDb.collection("serverCatalog").doc(VIDEO_ID).update({
+      title: "Blade Runner 2049 (Director Cut)",
+      publicStreamable: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Different email user (Bob) reads server config & filtered server stock
+  await assertSucceeds(bobDb.collection("serverConfig").doc("main").get());
+  await assertSucceeds(bobDb.collection("serverCatalog").where("visibility", "==", "server_stock").get());
+  await assertSucceeds(bobDb.collection("serverFolders").where("visibility", "==", "server_stock").get());
+
+  // Unfiltered scraping query by Bob must fail
+  await assertFails(bobDb.collection("serverCatalog").get());
+  await assertFails(bobDb.collection("serverFolders").get());
+
+  // Bob cannot modify or delete server stock
+  await assertFails(
+    bobDb.collection("serverCatalog").doc(VIDEO_ID).update({
+      title: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("serverCatalog").doc(VIDEO_ID).delete());
+  await assertFails(bobDb.collection("serverConfig").doc("main").delete());
 });

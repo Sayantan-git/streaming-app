@@ -10,11 +10,14 @@ import com.example.data.auth.DriveAuthManager
 import com.example.data.auth.DriveAuthResult
 import com.example.data.drive.DriveAuthExpiredException
 import com.example.data.drive.DriveRepository
+import com.example.data.firestore.ServerLibraryRepository
 import com.example.data.firestore.WatchDataRepository
 import com.example.data.model.CineProfile
 import com.example.data.model.DriveFolder
 import com.example.data.model.DriveFolderContents
 import com.example.data.model.DriveVideo
+import com.example.data.model.ServerConfig
+import com.example.data.model.ServerFolder
 import com.example.data.model.WatchProgress
 import com.example.data.model.WatchlistItem
 import com.example.data.prefs.PlayerPreferences
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -81,25 +85,50 @@ data class ContinueWatchingEntry(
 @OptIn(ExperimentalCoroutinesApi::class)
 class CineDriveViewModel(
     private val currentUserId: String,
+    userEmail: String?,
+    isEmailVerified: Boolean,
     private val defaultProfileName: String,
     private val driveRepository: DriveRepository,
     private val watchRepository: WatchDataRepository,
+    private val serverRepository: ServerLibraryRepository,
     private val prefsRepository: PlayerPreferencesRepository
 ) : ViewModel() {
+
+    val isServerAdmin: Boolean =
+        userEmail.equals(ServerLibraryRepository.SERVER_ADMIN_EMAIL, ignoreCase = true) &&
+            isEmailVerified
 
     private val _connectionState = MutableStateFlow<DriveConnectionState>(DriveConnectionState.Checking)
     val connectionState: StateFlow<DriveConnectionState> = _connectionState.asStateFlow()
 
-    private val _libraryState = MutableStateFlow<LibraryFeedState>(LibraryFeedState.Loading)
-    val libraryState: StateFlow<LibraryFeedState> = _libraryState.asStateFlow()
+    private val _personalVideos = MutableStateFlow<List<DriveVideo>>(emptyList())
+    private val _personalLoaded = MutableStateFlow(false)
+    private val _personalError = MutableStateFlow<String?>(null)
+
+    private val _serverCatalogLoaded = MutableStateFlow(false)
+    private val _isServerSyncing = MutableStateFlow(false)
+    val isServerSyncing: StateFlow<Boolean> = _isServerSyncing.asStateFlow()
+
+    private val _isMakingStreamable = MutableStateFlow(false)
+    val isMakingStreamable: StateFlow<Boolean> = _isMakingStreamable.asStateFlow()
+
+    private val _pendingWriteConsent = MutableStateFlow<PendingIntent?>(null)
+    val pendingWriteConsent: StateFlow<PendingIntent?> = _pendingWriteConsent.asStateFlow()
+
+    private val _scanAllDrivePreference = MutableStateFlow(true)
+    val scanAllDrivePreference: StateFlow<Boolean> = _scanAllDrivePreference.asStateFlow()
 
     private val _folderStack = MutableStateFlow(
-        listOf(FolderBreadcrumb(DriveRepository.TARGET_FOLDER_ID, DriveRepository.TARGET_FOLDER_NAME))
+        listOf(
+            FolderBreadcrumb(
+                DriveRepository.SERVER_ALL_DRIVE_ROOT_ID,
+                DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME
+            )
+        )
     )
     val folderStack: StateFlow<List<FolderBreadcrumb>> = _folderStack.asStateFlow()
 
-    private val _folderBrowserState = MutableStateFlow<FolderBrowserState>(FolderBrowserState.Loading)
-    val folderBrowserState: StateFlow<FolderBrowserState> = _folderBrowserState.asStateFlow()
+    private val _personalFolderBrowserState = MutableStateFlow<FolderBrowserState>(FolderBrowserState.Loading)
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -115,6 +144,123 @@ class CineDriveViewModel(
 
     private val _selectedProfileId = MutableStateFlow<String?>(null)
     private var seededDefaultProfile = false
+
+    val serverConfig: StateFlow<ServerConfig?> = serverRepository.observeServerConfig()
+        .onEach { cfg ->
+            if (cfg != null) {
+                _scanAllDrivePreference.value = cfg.scanAllDrive
+            }
+        }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing server config", firestoreError ?: error)
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    private val serverVideos: StateFlow<List<DriveVideo>> = serverRepository.observeServerVideos()
+        .onEach { _serverCatalogLoaded.value = true }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing server catalog", firestoreError ?: error)
+            _serverCatalogLoaded.value = true
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    private val serverFolders: StateFlow<List<ServerFolder>> = serverRepository.observeServerFolders()
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            Log.w(TAG, "Error observing server folders", firestoreError ?: error)
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val libraryState: StateFlow<LibraryFeedState> = combine(
+        serverVideos,
+        _serverCatalogLoaded,
+        _personalVideos,
+        _personalLoaded,
+        _personalError
+    ) { sharedVideos, sharedLoaded, personalVideos, personalLoaded, personalErr ->
+        when {
+            sharedVideos.isNotEmpty() -> LibraryFeedState.Ready(sharedVideos)
+            !sharedLoaded -> LibraryFeedState.Loading
+            personalLoaded -> LibraryFeedState.Ready(personalVideos)
+            personalErr != null -> LibraryFeedState.Error(personalErr)
+            else -> LibraryFeedState.Ready(emptyList())
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = LibraryFeedState.Loading
+    )
+
+    val isUsingSharedServerCatalog: StateFlow<Boolean> = serverVideos
+        .map { it.isNotEmpty() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = false
+        )
+
+    val folderBrowserState: StateFlow<FolderBrowserState> = combine(
+        _folderStack,
+        serverFolders,
+        serverVideos,
+        _serverCatalogLoaded,
+        _personalFolderBrowserState
+    ) { stack, folders, videos, serverLoaded, personalState ->
+        if (videos.isNotEmpty()) {
+            val currentFolderId = stack.lastOrNull()?.id ?: DriveRepository.SERVER_ALL_DRIVE_ROOT_ID
+            val childFolders = folders
+                .filter { it.parentId == currentFolderId }
+                .map { it.toDriveFolder() }
+            val childVideos = videos.filter { vid ->
+                if (currentFolderId == DriveRepository.SERVER_ALL_DRIVE_ROOT_ID) {
+                    vid.parents.isEmpty() || vid.parents.contains(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID)
+                } else {
+                    vid.parents.contains(currentFolderId)
+                }
+            }
+            FolderBrowserState.Ready(
+                DriveFolderContents(
+                    folderId = currentFolderId,
+                    folders = childFolders,
+                    videos = childVideos
+                )
+            )
+        } else if (!serverLoaded) {
+            FolderBrowserState.Loading
+        } else {
+            personalState
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = FolderBrowserState.Loading
+    )
 
     val profilesState: StateFlow<ProfilesUiState> = watchRepository.observeProfiles(currentUserId)
         .map<List<CineProfile>, ProfilesUiState> { list ->
@@ -331,7 +477,11 @@ class CineDriveViewModel(
             when (val res = DriveAuthManager.authorizeDriveAccess(context)) {
                 is DriveAuthResult.Authorized -> {
                     _connectionState.value = DriveConnectionState.Connected
-                    loadLibraryAndRoot(context)
+                    if (isServerAdmin) {
+                        syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = false)
+                    } else if (serverVideos.value.isEmpty()) {
+                        loadPersonalDriveAndRoot(context)
+                    }
                 }
                 is DriveAuthResult.NeedsConsent -> {
                     _connectionState.value = DriveConnectionState.NeedsConsent(res.pendingIntent)
@@ -348,7 +498,11 @@ class CineDriveViewModel(
             when (val res = DriveAuthManager.handleAuthorizationResultIntent(context, intentData)) {
                 is DriveAuthResult.Authorized -> {
                     _connectionState.value = DriveConnectionState.Connected
-                    loadLibraryAndRoot(context)
+                    if (isServerAdmin) {
+                        syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+                    } else if (serverVideos.value.isEmpty()) {
+                        loadPersonalDriveAndRoot(context)
+                    }
                 }
                 is DriveAuthResult.Error -> {
                     _connectionState.value = DriveConnectionState.Error(res.message)
@@ -358,6 +512,28 @@ class CineDriveViewModel(
                 }
             }
         }
+    }
+
+    fun onWriteConsentIntentResult(context: Context, intentData: Intent?) {
+        _pendingWriteConsent.value = null
+        viewModelScope.launch {
+            when (val res = DriveAuthManager.handleAuthorizationResultIntent(context, intentData)) {
+                is DriveAuthResult.Authorized -> {
+                    performMakeAllStreamable(context)
+                }
+                is DriveAuthResult.Error -> {
+                    _isMakingStreamable.value = false
+                    _statusBanner.value = res.message
+                }
+                is DriveAuthResult.NeedsConsent -> {
+                    _pendingWriteConsent.value = res.pendingIntent
+                }
+            }
+        }
+    }
+
+    fun clearPendingWriteConsent() {
+        _pendingWriteConsent.value = null
     }
 
     suspend fun ensureFreshAccessToken(context: Context): String? {
@@ -379,42 +555,174 @@ class CineDriveViewModel(
 
     fun refreshLibrary(context: Context) {
         viewModelScope.launch {
-            loadLibraryAndRoot(context)
+            if (isServerAdmin) {
+                if (_connectionState.value !is DriveConnectionState.Connected) {
+                    connectDrive(context)
+                } else {
+                    syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+                }
+            } else if (serverVideos.value.isNotEmpty()) {
+                _statusBanner.value = "Server stock synced (${serverVideos.value.size} videos)"
+            } else {
+                loadPersonalDriveAndRoot(context)
+            }
         }
     }
 
-    private suspend fun loadLibraryAndRoot(context: Context) {
-        _libraryState.value = LibraryFeedState.Loading
-        val result = driveRepository.fetchTargetFolderVideos()
-        result.fold(
-            onSuccess = { videos ->
-                _libraryState.value = LibraryFeedState.Ready(videos)
-                loadFolder(_folderStack.value.last().id, context)
-            },
-            onFailure = { error ->
-                if (error is DriveAuthExpiredException) {
-                    val refreshed = ensureFreshAccessToken(context)
-                    if (refreshed != null) {
-                        val retry = driveRepository.fetchTargetFolderVideos()
-                        retry.fold(
-                            onSuccess = { videos ->
-                                _libraryState.value = LibraryFeedState.Ready(videos)
-                                loadFolder(_folderStack.value.last().id, context)
-                            },
-                            onFailure = { retryErr ->
-                                _libraryState.value = LibraryFeedState.Error(
-                                    retryErr.localizedMessage ?: "Failed to load folder videos"
-                                )
-                            }
-                        )
-                    } else {
-                        _libraryState.value = LibraryFeedState.Error("Google Drive authorization required")
+    fun setServerScanAllDrive(allDrive: Boolean, context: Context) {
+        if (!isServerAdmin) return
+        _scanAllDrivePreference.value = allDrive
+        _folderStack.value = listOf(
+            FolderBreadcrumb(
+                DriveRepository.SERVER_ALL_DRIVE_ROOT_ID,
+                if (allDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
+            )
+        )
+        viewModelScope.launch {
+            syncDriveToServer(context, scanAllDrive = allDrive, showToast = true)
+        }
+    }
+
+    fun syncServerNow(context: Context) {
+        if (!isServerAdmin) return
+        viewModelScope.launch {
+            if (_connectionState.value !is DriveConnectionState.Connected) {
+                connectDrive(context)
+            } else {
+                syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+            }
+        }
+    }
+
+    fun makeAllServerVideosStreamable(context: Context) {
+        if (!isServerAdmin || _isMakingStreamable.value) return
+        viewModelScope.launch {
+            _isMakingStreamable.value = true
+            when (val res = DriveAuthManager.authorizeDriveWriteAccess(context)) {
+                is DriveAuthResult.Authorized -> {
+                    performMakeAllStreamable(context)
+                }
+                is DriveAuthResult.NeedsConsent -> {
+                    _isMakingStreamable.value = false
+                    _pendingWriteConsent.value = res.pendingIntent
+                }
+                is DriveAuthResult.Error -> {
+                    _isMakingStreamable.value = false
+                    _statusBanner.value = res.message
+                }
+            }
+        }
+    }
+
+    private suspend fun performMakeAllStreamable(context: Context) {
+        _isMakingStreamable.value = true
+        val scanAll = _scanAllDrivePreference.value
+        val rootId = if (scanAll) DriveRepository.SERVER_ALL_DRIVE_ROOT_ID else DriveRepository.TARGET_FOLDER_ID
+        val rootName = if (scanAll) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
+        val scanResult = driveRepository.fetchAllDriveCatalog(
+            scanAllDrive = scanAll,
+            rootFolderId = rootId,
+            rootFolderName = rootName
+        )
+        scanResult.fold(
+            onSuccess = { scan ->
+                val targetIds = buildList {
+                    if (!scan.scanAllDrive && scan.rootFolderId != DriveRepository.SERVER_ALL_DRIVE_ROOT_ID) {
+                        add(scan.rootFolderId)
                     }
+                    addAll(scan.videos.filter { !it.publicStreamable }.map { it.id })
+                }
+                if (targetIds.isEmpty()) {
+                    serverRepository.publishServerCatalog(scan)
+                    _statusBanner.value = "All ${scan.videos.size} stock videos are already streamable!"
                 } else {
-                    _libraryState.value = LibraryFeedState.Error(
-                        error.localizedMessage ?: "Unable to fetch videos from the Drive folder"
+                    driveRepository.makeFilesAnyoneReadable(targetIds).fold(
+                        onSuccess = { sharedCount ->
+                            syncDriveToServer(context, scanAllDrive = scanAll, showToast = false)
+                            _statusBanner.value = "Enabled cross-account streaming on $sharedCount items"
+                        },
+                        onFailure = { err ->
+                            _statusBanner.value = err.localizedMessage ?: "Failed to update Drive sharing permissions"
+                        }
                     )
                 }
+            },
+            onFailure = { err ->
+                _statusBanner.value = err.localizedMessage ?: "Unable to scan Drive for sharing"
+            }
+        )
+        _isMakingStreamable.value = false
+    }
+
+    private suspend fun syncDriveToServer(
+        context: Context,
+        scanAllDrive: Boolean,
+        showToast: Boolean
+    ) {
+        _isServerSyncing.value = true
+        val rootId = if (scanAllDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_ID else DriveRepository.TARGET_FOLDER_ID
+        val rootName = if (scanAllDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
+
+        var result = driveRepository.fetchAllDriveCatalog(
+            scanAllDrive = scanAllDrive,
+            rootFolderId = rootId,
+            rootFolderName = rootName
+        )
+        if (result.exceptionOrNull() is DriveAuthExpiredException) {
+            if (ensureFreshAccessToken(context) != null) {
+                result = driveRepository.fetchAllDriveCatalog(
+                    scanAllDrive = scanAllDrive,
+                    rootFolderId = rootId,
+                    rootFolderName = rootName
+                )
+            }
+        }
+
+        result.fold(
+            onSuccess = { scan ->
+                _personalVideos.value = scan.videos
+                _personalLoaded.value = true
+                _personalError.value = null
+                serverRepository.publishServerCatalog(scan).fold(
+                    onSuccess = { cfg ->
+                        if (showToast) {
+                            _statusBanner.value = "Server updated: ${cfg.videoCount} videos in stock"
+                        }
+                    },
+                    onFailure = { err ->
+                        _statusBanner.value = err.localizedMessage ?: "Failed to publish server catalog"
+                    }
+                )
+            },
+            onFailure = { err ->
+                val message = err.localizedMessage ?: "Unable to scan Google Drive"
+                _personalError.value = message
+                if (showToast) {
+                    _statusBanner.value = message
+                }
+            }
+        )
+        _isServerSyncing.value = false
+    }
+
+    private suspend fun loadPersonalDriveAndRoot(context: Context) {
+        _personalError.value = null
+        var result = driveRepository.fetchTargetFolderVideos()
+        if (result.exceptionOrNull() is DriveAuthExpiredException) {
+            if (ensureFreshAccessToken(context) != null) {
+                result = driveRepository.fetchTargetFolderVideos()
+            }
+        }
+        result.fold(
+            onSuccess = { videos ->
+                _personalVideos.value = videos
+                _personalLoaded.value = true
+                _personalError.value = null
+                loadPersonalFolder(_folderStack.value.last().id, context)
+            },
+            onFailure = { error ->
+                _personalLoaded.value = true
+                _personalError.value = error.localizedMessage ?: "Unable to fetch videos from Google Drive"
             }
         )
     }
@@ -422,14 +730,18 @@ class CineDriveViewModel(
     fun openFolder(folder: DriveFolder, context: Context) {
         val updated = _folderStack.value + FolderBreadcrumb(folder.id, folder.name)
         _folderStack.value = updated
-        viewModelScope.launch { loadFolder(folder.id, context) }
+        if (serverVideos.value.isEmpty()) {
+            viewModelScope.launch { loadPersonalFolder(folder.id, context) }
+        }
     }
 
     fun navigateToBreadcrumb(index: Int, context: Context) {
         val stack = _folderStack.value
         if (index < 0 || index >= stack.size) return
         _folderStack.value = stack.take(index + 1)
-        viewModelScope.launch { loadFolder(stack[index].id, context) }
+        if (serverVideos.value.isEmpty()) {
+            viewModelScope.launch { loadPersonalFolder(stack[index].id, context) }
+        }
     }
 
     fun navigateFolderUp(context: Context): Boolean {
@@ -437,30 +749,37 @@ class CineDriveViewModel(
         if (stack.size <= 1) return false
         val newStack = stack.dropLast(1)
         _folderStack.value = newStack
-        viewModelScope.launch { loadFolder(newStack.last().id, context) }
+        if (serverVideos.value.isEmpty()) {
+            viewModelScope.launch { loadPersonalFolder(newStack.last().id, context) }
+        }
         return true
     }
 
-    private suspend fun loadFolder(folderId: String, context: Context) {
-        _folderBrowserState.value = FolderBrowserState.Loading
-        driveRepository.fetchFolderContents(folderId).fold(
+    private suspend fun loadPersonalFolder(folderId: String, context: Context) {
+        val effectiveFolderId = if (folderId == DriveRepository.SERVER_ALL_DRIVE_ROOT_ID) {
+            DriveRepository.TARGET_FOLDER_ID
+        } else {
+            folderId
+        }
+        _personalFolderBrowserState.value = FolderBrowserState.Loading
+        driveRepository.fetchFolderContents(effectiveFolderId).fold(
             onSuccess = { contents ->
-                _folderBrowserState.value = FolderBrowserState.Ready(contents)
+                _personalFolderBrowserState.value = FolderBrowserState.Ready(contents)
             },
             onFailure = { err ->
                 if (err is DriveAuthExpiredException) {
                     if (ensureFreshAccessToken(context) != null) {
-                        driveRepository.fetchFolderContents(folderId).fold(
-                            onSuccess = { _folderBrowserState.value = FolderBrowserState.Ready(it) },
+                        driveRepository.fetchFolderContents(effectiveFolderId).fold(
+                            onSuccess = { _personalFolderBrowserState.value = FolderBrowserState.Ready(it) },
                             onFailure = { retryErr ->
-                                _folderBrowserState.value = FolderBrowserState.Error(
+                                _personalFolderBrowserState.value = FolderBrowserState.Error(
                                     retryErr.localizedMessage ?: "Failed to load folder"
                                 )
                             }
                         )
                     }
                 } else {
-                    _folderBrowserState.value = FolderBrowserState.Error(
+                    _personalFolderBrowserState.value = FolderBrowserState.Error(
                         err.localizedMessage ?: "Failed to load folder"
                     )
                 }

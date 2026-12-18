@@ -251,6 +251,7 @@ fun VideoGridPosterCard(
             VideoThumbnail(
                 thumbnailUrl = video.thumbnailLink,
                 contentDescription = video.title,
+                videoId = video.id,
                 modifier = Modifier.fillMaxSize()
             )
             Box(

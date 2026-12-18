@@ -61,6 +61,7 @@ import com.example.ui.theme.SubtleBorder
 @Composable
 fun FoldersScreen(
     connectionState: DriveConnectionState,
+    isUsingSharedServer: Boolean,
     folderStack: List<FolderBreadcrumb>,
     folderBrowserState: FolderBrowserState,
     progressMap: Map<String, WatchProgress>,
@@ -147,7 +148,14 @@ fun FoldersScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (connectionState !is DriveConnectionState.Connected) {
+        if (isUsingSharedServer && (connectionState is DriveConnectionState.NeedsConsent || connectionState is DriveConnectionState.Error)) {
+            PlaybackAccessBanner(
+                isError = connectionState is DriveConnectionState.Error,
+                onAction = onGrantDriveAccess
+            )
+        }
+
+        if (!isUsingSharedServer && connectionState !is DriveConnectionState.Connected) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -285,6 +293,7 @@ fun FolderVideoListRow(
                 VideoThumbnail(
                     thumbnailUrl = video.thumbnailLink,
                     contentDescription = video.title,
+                    videoId = video.id,
                     modifier = Modifier.fillMaxSize()
                 )
                 if (progress != null && progress.positionMs > 0L && progress.durationMs > 0L) {

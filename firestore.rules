@@ -14,6 +14,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isServerAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == 'sayantanb2000@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -71,6 +78,161 @@ service cloud.firestore {
              data.sizeBytes >= 0 &&
              data.durationMs is int &&
              data.durationMs >= 0;
+    }
+
+    function isValidServerConfig(data) {
+      return data.adminUid is string &&
+             data.adminUid.size() >= 1 &&
+             data.adminUid.size() <= 128 &&
+             data.serverName is string &&
+             data.serverName.size() >= 1 &&
+             data.serverName.size() <= 80 &&
+             data.rootFolderId is string &&
+             data.rootFolderId.size() >= 1 &&
+             data.rootFolderId.size() <= 128 &&
+             data.rootFolderName is string &&
+             data.rootFolderName.size() >= 1 &&
+             data.rootFolderName.size() <= 120 &&
+             data.scanAllDrive is bool &&
+             data.videoCount is int &&
+             data.videoCount >= 0 &&
+             data.streamableCount is int &&
+             data.streamableCount >= 0 &&
+             data.visibility == 'server_stock';
+    }
+
+    function isValidServerVideo(data, videoId) {
+      return data.driveFileId is string &&
+             data.driveFileId == videoId &&
+             data.driveFileId.size() >= 1 &&
+             data.driveFileId.size() <= 128 &&
+             data.rawName is string &&
+             data.rawName.size() >= 1 &&
+             data.rawName.size() <= 300 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 300 &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 120 &&
+             (!('thumbnailLink' in data) || (data.thumbnailLink is string && data.thumbnailLink.size() <= 1000)) &&
+             data.sizeBytes is int &&
+             data.sizeBytes >= 0 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.width is int &&
+             data.width >= 0 &&
+             data.height is int &&
+             data.height >= 0 &&
+             (!('modifiedTime' in data) || (data.modifiedTime is string && data.modifiedTime.size() <= 64)) &&
+             (!('parentFolderId' in data) || (data.parentFolderId is string && data.parentFolderId.size() >= 1 && data.parentFolderId.size() <= 128)) &&
+             (!('folderName' in data) || (data.folderName is string && data.folderName.size() >= 1 && data.folderName.size() <= 120)) &&
+             data.publicStreamable is bool &&
+             data.visibility == 'server_stock' &&
+             data.ownerUid is string &&
+             data.ownerUid.size() >= 1 &&
+             data.ownerUid.size() <= 128;
+    }
+
+    function isValidServerFolder(data, docFolderId) {
+      return data.folderId is string &&
+             data.folderId == docFolderId &&
+             data.folderId.size() >= 1 &&
+             data.folderId.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 150 &&
+             data.parentId is string &&
+             data.parentId.size() >= 1 &&
+             data.parentId.size() <= 128 &&
+             (!('modifiedTime' in data) || (data.modifiedTime is string && data.modifiedTime.size() <= 64)) &&
+             data.visibility == 'server_stock' &&
+             data.ownerUid is string &&
+             data.ownerUid.size() >= 1 &&
+             data.ownerUid.size() <= 128;
+    }
+
+    match /serverConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId) && (resource == null || existing().visibility == 'server_stock' || isServerAdmin());
+      allow list: if isSignedIn() && (existing().visibility == 'server_stock' || isServerAdmin());
+
+      allow create: if isServerAdmin() &&
+                       isValidId(configId) &&
+                       incoming().adminUid == request.auth.uid &&
+                       incoming().keys().hasAll(['adminUid', 'serverName', 'rootFolderId', 'rootFolderName', 'scanAllDrive', 'videoCount', 'streamableCount', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['adminUid', 'serverName', 'rootFolderId', 'rootFolderName', 'scanAllDrive', 'videoCount', 'streamableCount', 'visibility', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerConfig(incoming());
+
+      allow update: if isServerAdmin() &&
+                       isValidId(configId) &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerConfig(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['serverName', 'rootFolderId', 'rootFolderName', 'scanAllDrive', 'videoCount', 'streamableCount', 'visibility', 'updatedAt']);
+
+      allow delete: if isServerAdmin() && isValidId(configId);
+    }
+
+    match /serverCatalog/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId) && (resource == null || existing().visibility == 'server_stock' || isServerAdmin());
+      allow list: if isSignedIn() && (existing().visibility == 'server_stock' || isServerAdmin());
+
+      allow create: if isServerAdmin() &&
+                       isValidId(videoId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['driveFileId', 'rawName', 'title', 'mimeType', 'sizeBytes', 'durationMs', 'width', 'height', 'publicStreamable', 'visibility', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['driveFileId', 'rawName', 'title', 'mimeType', 'thumbnailLink', 'sizeBytes', 'durationMs', 'width', 'height', 'modifiedTime', 'parentFolderId', 'folderName', 'publicStreamable', 'visibility', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerVideo(incoming(), videoId);
+
+      allow update: if isServerAdmin() &&
+                       isValidId(videoId) &&
+                       incoming().driveFileId == existing().driveFileId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerVideo(incoming(), videoId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['rawName', 'title', 'mimeType', 'thumbnailLink', 'sizeBytes', 'durationMs', 'width', 'height', 'modifiedTime', 'parentFolderId', 'folderName', 'publicStreamable', 'visibility', 'updatedAt']);
+
+      allow delete: if isServerAdmin() && isValidId(videoId);
+    }
+
+    match /serverFolders/{folderId} {
+      allow get: if isSignedIn() && isValidId(folderId) && (resource == null || existing().visibility == 'server_stock' || isServerAdmin());
+      allow list: if isSignedIn() && (existing().visibility == 'server_stock' || isServerAdmin());
+
+      allow create: if isServerAdmin() &&
+                       isValidId(folderId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['folderId', 'name', 'parentId', 'visibility', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['folderId', 'name', 'parentId', 'modifiedTime', 'visibility', 'ownerUid', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerFolder(incoming(), folderId);
+
+      allow update: if isServerAdmin() &&
+                       isValidId(folderId) &&
+                       incoming().folderId == existing().folderId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidServerFolder(incoming(), folderId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentId', 'modifiedTime', 'visibility', 'updatedAt']);
+
+      allow delete: if isServerAdmin() && isValidId(folderId);
     }
 
     match /users/{userId}/profiles/{profileId} {

@@ -270,8 +270,8 @@ fun ExoVideoSurface(
                                 httpEx.responseBody.decodeToString().take(180)
                             }.getOrNull().orEmpty()
                             when (httpEx.responseCode) {
-                                403 -> "Google Drive denied download (HTTP 403). The file owner may have disabled downloads or reached a quota."
-                                404 -> "Video file not found on Google Drive (HTTP 404)."
+                                403 -> "Google Drive denied streaming (HTTP 403). The owner may need to enable 'Anyone with the link' sharing or check quota."
+                                404 -> "Video unavailable on Google Drive (HTTP 404). Make sure the server owner shared it as 'Anyone with the link (Viewer)'."
                                 else -> "Drive HTTP ${httpEx.responseCode}${if (bodyPreview.isNotBlank()) ": $bodyPreview" else ""}"
                             }
                         }

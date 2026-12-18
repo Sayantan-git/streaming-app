@@ -140,6 +140,209 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ServerConfig": {
+      "title": "ServerConfig",
+      "description": "Configuration and status of the owner's Google Drive shared media server.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the server administrator."
+        },
+        "serverName": {
+          "type": "string",
+          "description": "Display title of the media server."
+        },
+        "rootFolderId": {
+          "type": "string",
+          "description": "Root Drive folder ID or 'root' for entire Drive."
+        },
+        "rootFolderName": {
+          "type": "string",
+          "description": "Display name of the root source."
+        },
+        "scanAllDrive": {
+          "type": "boolean",
+          "description": "Whether all videos across the owner's entire Drive are indexed."
+        },
+        "videoCount": {
+          "type": "integer",
+          "description": "Total number of stock videos published to the server catalog."
+        },
+        "streamableCount": {
+          "type": "integer",
+          "description": "Number of server videos confirmed publicly link-shared for cross-account streaming."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Visibility scope marker ('server_stock')."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last sync timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "adminUid",
+        "serverName",
+        "rootFolderId",
+        "rootFolderName",
+        "scanAllDrive",
+        "videoCount",
+        "streamableCount",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServerVideo": {
+      "title": "ServerVideo",
+      "description": "A stock video indexed from the server owner's Google Drive and shared with all signed-in CineDrive users.",
+      "type": "object",
+      "properties": {
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file identifier."
+        },
+        "rawName": {
+          "type": "string",
+          "description": "Original Drive filename."
+        },
+        "title": {
+          "type": "string",
+          "description": "Cleaned cinema display title."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Video MIME type."
+        },
+        "thumbnailLink": {
+          "type": "string",
+          "description": "Optional Google Drive thumbnail URL."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Video duration in milliseconds."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Video pixel width."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Video pixel height."
+        },
+        "modifiedTime": {
+          "type": "string",
+          "description": "Optional ISO-8601 Drive modified timestamp."
+        },
+        "parentFolderId": {
+          "type": "string",
+          "description": "Optional parent Drive folder ID or 'root'."
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Optional parent folder display name."
+        },
+        "publicStreamable": {
+          "type": "boolean",
+          "description": "Whether the Drive file has anyone-with-link reader access."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Visibility scope marker ('server_stock')."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the server admin who published the item."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "driveFileId",
+        "rawName",
+        "title",
+        "mimeType",
+        "sizeBytes",
+        "durationMs",
+        "width",
+        "height",
+        "publicStreamable",
+        "visibility",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ServerFolder": {
+      "title": "ServerFolder",
+      "description": "A folder from the server owner's Google Drive exposed for shared folder browsing.",
+      "type": "object",
+      "properties": {
+        "folderId": {
+          "type": "string",
+          "description": "Google Drive folder identifier."
+        },
+        "name": {
+          "type": "string",
+          "description": "Folder display name."
+        },
+        "parentId": {
+          "type": "string",
+          "description": "Parent folder ID or 'root'."
+        },
+        "modifiedTime": {
+          "type": "string",
+          "description": "Optional ISO-8601 Drive modified timestamp."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Visibility scope marker ('server_stock')."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the server admin who published the folder."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "folderId",
+        "name",
+        "parentId",
+        "visibility",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -154,6 +357,18 @@
     "/users/{userId}/profiles/{profileId}/watchlist/{videoId}": {
       "schema": { "$ref": "#/entities/WatchlistItem" },
       "description": "Per-profile saved My List items keyed by Google Drive file ID."
+    },
+    "/serverConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ServerConfig" },
+      "description": "Shared media server configuration published by the server owner."
+    },
+    "/serverCatalog/{videoId}": {
+      "schema": { "$ref": "#/entities/ServerVideo" },
+      "description": "Shared stock video catalog indexed from the server owner's Google Drive."
+    },
+    "/serverFolders/{folderId}": {
+      "schema": { "$ref": "#/entities/ServerFolder" },
+      "description": "Shared folder hierarchy indexed from the server owner's Google Drive."
     }
   }
 }

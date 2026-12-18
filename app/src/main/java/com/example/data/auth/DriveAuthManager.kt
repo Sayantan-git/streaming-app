@@ -65,6 +65,7 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 object DriveAuthManager {
     private const val TAG = "DriveAuth"
     const val DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+    const val DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive"
 
     private fun resolveWebClientId(context: Context): String? {
         return runCatching {
@@ -216,12 +217,18 @@ object DriveAuthManager {
         }
     }
 
-    suspend fun authorizeDriveAccess(context: Context): DriveAuthResult {
+    suspend fun authorizeDriveAccess(context: Context): DriveAuthResult =
+        authorizeScope(context, DRIVE_READONLY_SCOPE)
+
+    suspend fun authorizeDriveWriteAccess(context: Context): DriveAuthResult =
+        authorizeScope(context, DRIVE_FULL_SCOPE)
+
+    private suspend fun authorizeScope(context: Context, scopeUri: String): DriveAuthResult {
         val activity = context.findActivity()
             ?: return DriveAuthResult.Error("Activity context unavailable for Drive authorization")
         return try {
             val authRequest = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(DRIVE_READONLY_SCOPE)))
+                .setRequestedScopes(listOf(Scope(scopeUri)))
                 .build()
             val result = Identity.getAuthorizationClient(activity).authorize(authRequest).await()
             if (result.hasResolution()) {

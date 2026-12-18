@@ -1,9 +1,13 @@
 package com.example.data.drive
 
 import com.example.data.auth.DriveTokenStore
+import com.example.data.model.CreatePermissionRequest
+import com.example.data.model.DriveCatalogScanResult
+import com.example.data.model.DriveFileDto
 import com.example.data.model.DriveFolder
 import com.example.data.model.DriveFolderContents
 import com.example.data.model.DriveVideo
+import com.example.data.model.ServerFolderDraft
 import com.example.data.model.toDriveVideo
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -22,6 +26,161 @@ class DriveAuthExpiredException(message: String = "Drive access token expired") 
 class DriveRepository(
     private val api: DriveApiService
 ) {
+    /**
+     * Scans either all non-trashed videos across the entire Google Drive or a specific root folder
+     * and returns normalized ServerFolderDraft + DriveVideo items ready for the shared server catalog.
+     */
+    suspend fun fetchAllDriveCatalog(
+        scanAllDrive: Boolean = true,
+        rootFolderId: String = SERVER_ALL_DRIVE_ROOT_ID,
+        rootFolderName: String = SERVER_ALL_DRIVE_ROOT_NAME
+    ): Result<DriveCatalogScanResult> = safeDriveCall {
+        if (scanAllDrive) {
+            val driveRootId = runCatching { api.getFile("root").id }.getOrNull()
+            val folderDtos = mutableMapOf<String, DriveFileDto>()
+            var folderPageToken: String? = null
+            var folderPages = 0
+            do {
+                val resp = api.listFiles(
+                    query = "mimeType = '$FOLDER_MIME_TYPE' and trashed = false",
+                    orderBy = "name",
+                    pageSize = 100,
+                    pageToken = folderPageToken
+                )
+                resp.files.forEach { dto ->
+                    if (dto.id.isNotBlank()) {
+                        folderDtos[dto.id] = dto
+                    }
+                }
+                folderPageToken = resp.nextPageToken
+                folderPages++
+            } while (!folderPageToken.isNullOrBlank() && folderPages < MAX_SCAN_PAGES)
+
+            val allVideos = mutableListOf<DriveVideo>()
+            val seenVideoIds = HashSet<String>()
+            var videoPageToken: String? = null
+            var videoPages = 0
+            do {
+                val resp = api.listFiles(
+                    query = "mimeType contains 'video/' and trashed = false",
+                    orderBy = "modifiedTime desc",
+                    pageSize = 100,
+                    pageToken = videoPageToken
+                )
+                resp.files.forEach { dto ->
+                    if (dto.id.isNotBlank() && dto.mimeType.startsWith("video/") && seenVideoIds.add(dto.id)) {
+                        val rawParentId = dto.parents?.firstOrNull()
+                        val parentFolder = rawParentId?.let { folderDtos[it] }
+                        val normalizedParent = if (parentFolder != null) parentFolder.id else SERVER_ALL_DRIVE_ROOT_ID
+                        allVideos.add(
+                            dto.toDriveVideo().copy(
+                                parents = listOf(normalizedParent),
+                                folderName = parentFolder?.name
+                            )
+                        )
+                    }
+                }
+                videoPageToken = resp.nextPageToken
+                videoPages++
+            } while (!videoPageToken.isNullOrBlank() && videoPages < MAX_SCAN_PAGES)
+
+            val normalizedFolders = folderDtos.values
+                .map { dto ->
+                    val rawParent = dto.parents?.firstOrNull()
+                    val parentId = when {
+                        rawParent.isNullOrBlank() -> SERVER_ALL_DRIVE_ROOT_ID
+                        rawParent == driveRootId -> SERVER_ALL_DRIVE_ROOT_ID
+                        folderDtos.containsKey(rawParent) -> rawParent
+                        else -> SERVER_ALL_DRIVE_ROOT_ID
+                    }
+                    ServerFolderDraft(
+                        folderId = dto.id,
+                        name = dto.name.ifBlank { "Untitled Folder" },
+                        parentId = parentId,
+                        modifiedTime = dto.modifiedTime
+                    )
+                }
+                .sortedBy { it.name.lowercase() }
+
+            DriveCatalogScanResult(
+                rootFolderId = SERVER_ALL_DRIVE_ROOT_ID,
+                rootFolderName = SERVER_ALL_DRIVE_ROOT_NAME,
+                scanAllDrive = true,
+                folders = normalizedFolders,
+                videos = allVideos.sortedByDescending { it.modifiedTime.orEmpty() }
+            )
+        } else {
+            val targetId = rootFolderId.ifBlank { TARGET_FOLDER_ID }
+            val targetName = rootFolderName.ifBlank { TARGET_FOLDER_NAME }
+            val allVideos = mutableListOf<DriveVideo>()
+            val allFolders = mutableListOf<ServerFolderDraft>()
+            val seenVideoIds = HashSet<String>()
+            val visitedFolderIds = HashSet<String>()
+            val queue = ArrayDeque<Pair<String, String?>>()
+            queue.add(targetId to null)
+
+            var scannedFolders = 0
+            while (queue.isNotEmpty() && scannedFolders < MAX_SUBFOLDERS_SCAN) {
+                val (currentFolderId, folderLabel) = queue.removeFirst()
+                if (!visitedFolderIds.add(currentFolderId)) continue
+                scannedFolders++
+
+                var pageToken: String? = null
+                do {
+                    val sanitizedId = currentFolderId.replace("'", "\\'")
+                    val response = api.listFiles(
+                        query = "'$sanitizedId' in parents and (mimeType = '$FOLDER_MIME_TYPE' or mimeType contains 'video/') and trashed = false",
+                        orderBy = "folder,modifiedTime desc",
+                        pageSize = 100,
+                        pageToken = pageToken
+                    )
+                    response.files.forEach { dto ->
+                        if (dto.id.isBlank()) return@forEach
+                        if (dto.mimeType == FOLDER_MIME_TYPE) {
+                            val normalizedParent = if (currentFolderId == targetId) {
+                                SERVER_ALL_DRIVE_ROOT_ID
+                            } else {
+                                currentFolderId
+                            }
+                            allFolders.add(
+                                ServerFolderDraft(
+                                    folderId = dto.id,
+                                    name = dto.name.ifBlank { "Untitled Folder" },
+                                    parentId = normalizedParent,
+                                    modifiedTime = dto.modifiedTime
+                                )
+                            )
+                            if (!visitedFolderIds.contains(dto.id)) {
+                                queue.add(dto.id to dto.name)
+                            }
+                        } else if (dto.mimeType.startsWith("video/") && seenVideoIds.add(dto.id)) {
+                            val normalizedParent = if (currentFolderId == targetId) {
+                                SERVER_ALL_DRIVE_ROOT_ID
+                            } else {
+                                currentFolderId
+                            }
+                            allVideos.add(
+                                dto.toDriveVideo().copy(
+                                    parents = listOf(normalizedParent),
+                                    folderName = folderLabel
+                                )
+                            )
+                        }
+                    }
+                    pageToken = response.nextPageToken
+                } while (!pageToken.isNullOrBlank())
+            }
+
+            DriveCatalogScanResult(
+                rootFolderId = targetId,
+                rootFolderName = targetName,
+                scanAllDrive = false,
+                folders = allFolders.distinctBy { it.folderId }.sortedBy { it.name.lowercase() },
+                videos = allVideos.sortedByDescending { it.modifiedTime.orEmpty() }
+            )
+        }
+    }
+
     /**
      * Fetches all videos exclusively within TARGET_FOLDER_ID and its subfolders (BFS up to 30 folders).
      */
@@ -101,6 +260,26 @@ class DriveRepository(
             api.getFile(fileId).toDriveVideo()
         }
 
+    /**
+     * Grants "Anyone with the link -> Viewer" permission on the supplied Drive file/folder IDs.
+     * Requires the `https://www.googleapis.com/auth/drive` scope on the active token.
+     */
+    suspend fun makeFilesAnyoneReadable(fileIds: List<String>): Result<Int> = safeDriveCall {
+        var updatedCount = 0
+        for (fileId in fileIds.distinct()) {
+            if (fileId.isBlank() || fileId == SERVER_ALL_DRIVE_ROOT_ID) continue
+            try {
+                api.createPermission(fileId, CreatePermissionRequest(role = "reader", type = "anyone"))
+                updatedCount++
+            } catch (e: HttpException) {
+                if (e.code() == 401 || e.code() == 403) {
+                    throw e
+                }
+            }
+        }
+        updatedCount
+    }
+
     private suspend fun <T> safeDriveCall(block: suspend () -> T): Result<T> {
         return try {
             if (DriveTokenStore.accessToken.value.isNullOrBlank()) {
@@ -125,7 +304,10 @@ class DriveRepository(
         const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         const val TARGET_FOLDER_ID = "1qkPPTKxjcVUZZqOnPF2pAso1jB5gthyi"
         const val TARGET_FOLDER_NAME = "Cinema Library"
-        private const val MAX_SUBFOLDERS_SCAN = 30
+        const val SERVER_ALL_DRIVE_ROOT_ID = "root"
+        const val SERVER_ALL_DRIVE_ROOT_NAME = "All My Drive"
+        private const val MAX_SUBFOLDERS_SCAN = 100
+        private const val MAX_SCAN_PAGES = 10
 
         fun createBearerOkHttpClient(): OkHttpClient {
             val authInterceptor = Interceptor { chain ->
