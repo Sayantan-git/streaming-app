@@ -76,12 +76,10 @@ fun MyListScreen(
     serverConfig: ServerConfig?,
     isServerSyncing: Boolean,
     isMakingStreamable: Boolean,
-    scanAllDrive: Boolean,
     myListVideos: List<DriveVideo>,
     progressMap: Map<String, WatchProgress>,
     playerPrefs: PlayerPreferences,
     onSwitchProfile: () -> Unit,
-    onSelectScanScope: (Boolean) -> Unit,
     onSyncServerNow: () -> Unit,
     onMakeAllStreamable: () -> Unit,
     onGrantDriveAccess: () -> Unit,
@@ -268,8 +266,6 @@ fun MyListScreen(
                 connectionState = connectionState,
                 isServerSyncing = isServerSyncing,
                 isMakingStreamable = isMakingStreamable,
-                scanAllDrive = scanAllDrive,
-                onSelectScanScope = onSelectScanScope,
                 onSyncServerNow = onSyncServerNow,
                 onMakeAllStreamable = onMakeAllStreamable,
                 onGrantDriveAccess = onGrantDriveAccess
@@ -408,8 +404,6 @@ private fun DriveServerCard(
     connectionState: DriveConnectionState,
     isServerSyncing: Boolean,
     isMakingStreamable: Boolean,
-    scanAllDrive: Boolean,
-    onSelectScanScope: (Boolean) -> Unit,
     onSyncServerNow: () -> Unit,
     onMakeAllStreamable: () -> Unit,
     onGrantDriveAccess: () -> Unit
@@ -433,7 +427,7 @@ private fun DriveServerCard(
                     tint = EmeraldBadge
                 )
                 Text(
-                    text = if (isServerAdmin) "CineDrive Media Server (Host)" else "CineDrive Media Server",
+                    text = if (isServerAdmin) "Shared Cinema Folder (Host)" else "Shared Cinema Folder",
                     style = MaterialTheme.typography.titleMedium,
                     color = CrispWhite
                 )
@@ -441,48 +435,41 @@ private fun DriveServerCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            val totalVideos = serverConfig?.videoCount ?: 0L
-            val streamableVideos = serverConfig?.streamableCount ?: 0L
+            val isLockedToTarget = serverConfig != null &&
+                !serverConfig.scanAllDrive &&
+                serverConfig.rootFolderId == com.example.data.drive.DriveRepository.TARGET_FOLDER_ID
+            val totalVideos = if (isLockedToTarget) serverConfig.videoCount else 0L
+            val streamableVideos = if (isLockedToTarget) serverConfig.streamableCount else 0L
+            val folderLabel = if (isLockedToTarget) {
+                serverConfig.rootFolderName.ifBlank { com.example.data.drive.DriveRepository.TARGET_FOLDER_NAME }
+            } else {
+                com.example.data.drive.DriveRepository.TARGET_FOLDER_NAME
+            }
+
             if (isServerAdmin) {
                 Text(
-                    text = if (serverConfig != null) {
-                        "$totalVideos videos in stock • $streamableVideos ready for other phones (${serverConfig.rootFolderName})"
+                    text = if (isLockedToTarget) {
+                        "$totalVideos videos in stock • $streamableVideos ready for other phones ($folderLabel)"
                     } else {
-                        "Sync your Google Drive to stock the shared CineDrive server for all phones."
+                        "Sync your shared Drive folder so only videos inside it appear on all phones."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SoftSilver
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Server Source",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = SoftSilver
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = scanAllDrive,
-                        onClick = { onSelectScanScope(true) },
-                        label = { Text("All My Drive") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CineRed,
-                            selectedLabelColor = CrispWhite,
-                            containerColor = CardSurface,
-                            labelColor = SoftSilver
-                        )
-                    )
-                    FilterChip(
-                        selected = !scanAllDrive,
-                        onClick = { onSelectScanScope(false) },
-                        label = { Text("Cinema Folder") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = CineRed,
-                            selectedLabelColor = CrispWhite,
-                            containerColor = CardSurface,
-                            labelColor = SoftSilver
-                        )
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = CardSurface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, SubtleBorder)
+                ) {
+                    Text(
+                        text = "Locked to folder ID: ${com.example.data.drive.DriveRepository.TARGET_FOLDER_ID}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SoftSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
 
@@ -504,15 +491,15 @@ private fun DriveServerCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Syncing Drive Stock...", fontWeight = FontWeight.Bold)
+                        Text("Syncing Folder...", fontWeight = FontWeight.Bold)
                     } else {
                         Icon(imageVector = Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sync Server Stock Now", fontWeight = FontWeight.Bold)
+                        Text("Sync Folder Stock Now", fontWeight = FontWeight.Bold)
                     }
                 }
 
-                if (totalVideos > streamableVideos) {
+                if (!isLockedToTarget || totalVideos > streamableVideos) {
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
                         onClick = onMakeAllStreamable,
@@ -532,26 +519,31 @@ private fun DriveServerCard(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Updating Share Access...")
+                            Text("Sharing This Folder...")
                         } else {
                             Icon(imageVector = Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Make All Streamable (${totalVideos - streamableVideos} Private)")
+                            val label = if (isLockedToTarget && totalVideos > streamableVideos) {
+                                "Share Folder & Videos (${totalVideos - streamableVideos} Private)"
+                            } else {
+                                "Share Only This Folder"
+                            }
+                            Text(label)
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Other emails can browse every video, and granting 'Anyone with the link' lets them play right away.",
+                        text = "Grants 'Anyone with the link' only on this folder and its videos—nothing else in your Drive is shown or shared.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MutedAsh
                     )
                 }
             } else {
                 Text(
-                    text = if (serverConfig != null) {
-                        "Connected to ${serverConfig.serverName} • $totalVideos videos in stock"
+                    text = if (isLockedToTarget) {
+                        "Connected to $folderLabel • $totalVideos videos in stock"
                     } else {
-                        "Waiting for server owner to sync stock from their Google Drive."
+                        "Waiting for server owner to sync this shared Cinema folder."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SoftSilver

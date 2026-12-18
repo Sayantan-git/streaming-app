@@ -367,4 +367,75 @@ class DriveRepositoryAndModelsTest {
         assertEquals(2, result.getOrThrow())
         assertEquals(listOf("v1", "v2"), updatedIds)
     }
+
+    @Test
+    fun `fetchAllDriveCatalog defaults to target folder only and resolves folder name`() = runTest {
+        val queries = mutableListOf<String>()
+        val fakeApi = object : DriveApiService {
+            override suspend fun listFiles(
+                query: String,
+                fields: String,
+                orderBy: String?,
+                pageSize: Int,
+                pageToken: String?,
+                supportsAllDrives: Boolean,
+                includeItemsFromAllDrives: Boolean
+            ): DriveFileListResponse {
+                queries += query
+                return when {
+                    query.contains("'${DriveRepository.TARGET_FOLDER_ID}' in parents") -> DriveFileListResponse(
+                        files = listOf(
+                            DriveFileDto(
+                                id = "sub_movies",
+                                name = "Weekend Picks",
+                                mimeType = DriveRepository.FOLDER_MIME_TYPE
+                            ),
+                            DriveFileDto(
+                                id = "vid_direct",
+                                name = "Inside_Target.mp4",
+                                mimeType = "video/mp4",
+                                modifiedTime = "2026-12-15T10:00:00Z"
+                            )
+                        )
+                    )
+                    query.contains("'sub_movies' in parents") -> DriveFileListResponse(
+                        files = listOf(
+                            DriveFileDto(
+                                id = "vid_sub",
+                                name = "Nested_Film.mkv",
+                                mimeType = "video/x-matroska",
+                                modifiedTime = "2026-12-16T10:00:00Z"
+                            )
+                        )
+                    )
+                    else -> DriveFileListResponse()
+                }
+            }
+
+            override suspend fun getFile(
+                fileId: String,
+                fields: String,
+                supportsAllDrives: Boolean
+            ): DriveFileDto = DriveFileDto(id = fileId, name = "My Shared Cinema")
+
+            override suspend fun createPermission(
+                fileId: String,
+                body: CreatePermissionRequest,
+                supportsAllDrives: Boolean
+            ): DrivePermissionDto = DrivePermissionDto(id = "perm_1", type = body.type, role = body.role)
+        }
+
+        val repo = DriveRepository(fakeApi)
+        val result = repo.fetchAllDriveCatalog()
+        assertTrue(result.isSuccess)
+        val scan = result.getOrThrow()
+
+        assertFalse(scan.scanAllDrive)
+        assertEquals(DriveRepository.TARGET_FOLDER_ID, scan.rootFolderId)
+        assertEquals("My Shared Cinema", scan.rootFolderName)
+        assertEquals(1, scan.folders.size)
+        assertEquals(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID, scan.folders.first().parentId)
+        assertEquals(2, scan.videos.size)
+        assertTrue(queries.all { it.contains("in parents") })
+    }
 }

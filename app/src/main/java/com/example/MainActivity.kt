@@ -289,7 +289,6 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
     val isServerSyncing by viewModel.isServerSyncing.collectAsStateWithLifecycle()
     val isMakingStreamable by viewModel.isMakingStreamable.collectAsStateWithLifecycle()
     val pendingWriteConsent by viewModel.pendingWriteConsent.collectAsStateWithLifecycle()
-    val scanAllDrive by viewModel.scanAllDrivePreference.collectAsStateWithLifecycle()
     val folderStack by viewModel.folderStack.collectAsStateWithLifecycle()
     val folderBrowserState by viewModel.folderBrowserState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -586,12 +585,10 @@ fun AuthenticatedCineDriveApp(user: FirebaseUser) {
                                 serverConfig = serverConfig,
                                 isServerSyncing = isServerSyncing,
                                 isMakingStreamable = isMakingStreamable,
-                                scanAllDrive = scanAllDrive,
                                 myListVideos = myListVideos,
                                 progressMap = progressMap,
                                 playerPrefs = playerPrefs,
                                 onSwitchProfile = { viewModel.switchProfile() },
-                                onSelectScanScope = { viewModel.setServerScanAllDrive(it, context) },
                                 onSyncServerNow = { viewModel.syncServerNow(context) },
                                 onMakeAllStreamable = { viewModel.makeAllServerVideosStreamable(context) },
                                 onGrantDriveAccess = launchConsentPrompt,

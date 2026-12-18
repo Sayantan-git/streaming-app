@@ -347,10 +347,9 @@ class CineDriveUiRobolectricTest {
     }
 
     @Test
-    fun `my list screen shows host server sync and make streamable actions for server owner`() {
+    fun `my list screen shows folder-locked server sync and share controls for server owner`() {
         var syncClicked = false
         var makeStreamableClicked = false
-        var scopeSelected: Boolean? = null
 
         composeTestRule.setContent {
             CineDriveTheme {
@@ -363,20 +362,18 @@ class CineDriveUiRobolectricTest {
                     serverConfig = ServerConfig(
                         id = "main",
                         serverName = "CineDrive Server",
-                        rootFolderId = "root",
-                        rootFolderName = "My Drive",
-                        scanAllDrive = true,
+                        rootFolderId = com.example.data.drive.DriveRepository.TARGET_FOLDER_ID,
+                        rootFolderName = "Cinema Library",
+                        scanAllDrive = false,
                         videoCount = 12L,
                         streamableCount = 4L
                     ),
                     isServerSyncing = false,
                     isMakingStreamable = false,
-                    scanAllDrive = true,
                     myListVideos = emptyList(),
                     progressMap = emptyMap(),
                     playerPrefs = PlayerPreferences(),
                     onSwitchProfile = {},
-                    onSelectScanScope = { scopeSelected = it },
                     onSyncServerNow = { syncClicked = true },
                     onMakeAllStreamable = { makeStreamableClicked = true },
                     onGrantDriveAccess = {},
@@ -393,10 +390,10 @@ class CineDriveUiRobolectricTest {
         composeTestRule.onNodeWithTag("my_list_screen")
             .performScrollToNode(hasTestTag("drive_server_card"))
         composeTestRule.onNodeWithTag("drive_server_card").assertIsDisplayed()
-        composeTestRule.onNodeWithText("12 videos in stock • 4 ready for other phones (My Drive)").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Cinema Folder").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(false, scopeSelected)
+        composeTestRule.onNodeWithText("12 videos in stock • 4 ready for other phones (Cinema Library)").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Locked to folder ID: ${com.example.data.drive.DriveRepository.TARGET_FOLDER_ID}")
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("All My Drive").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("sync_server_button").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("make_streamable_button").performScrollTo().performClick()

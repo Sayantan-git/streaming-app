@@ -31,9 +31,9 @@ class DriveRepository(
      * and returns normalized ServerFolderDraft + DriveVideo items ready for the shared server catalog.
      */
     suspend fun fetchAllDriveCatalog(
-        scanAllDrive: Boolean = true,
-        rootFolderId: String = SERVER_ALL_DRIVE_ROOT_ID,
-        rootFolderName: String = SERVER_ALL_DRIVE_ROOT_NAME
+        scanAllDrive: Boolean = false,
+        rootFolderId: String = TARGET_FOLDER_ID,
+        rootFolderName: String = TARGET_FOLDER_NAME
     ): Result<DriveCatalogScanResult> = safeDriveCall {
         if (scanAllDrive) {
             val driveRootId = runCatching { api.getFile("root").id }.getOrNull()
@@ -111,7 +111,10 @@ class DriveRepository(
             )
         } else {
             val targetId = rootFolderId.ifBlank { TARGET_FOLDER_ID }
-            val targetName = rootFolderName.ifBlank { TARGET_FOLDER_NAME }
+            val resolvedFolderName = runCatching {
+                api.getFile(targetId).name.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            val targetName = resolvedFolderName ?: rootFolderName.ifBlank { TARGET_FOLDER_NAME }
             val allVideos = mutableListOf<DriveVideo>()
             val allFolders = mutableListOf<ServerFolderDraft>()
             val seenVideoIds = HashSet<String>()

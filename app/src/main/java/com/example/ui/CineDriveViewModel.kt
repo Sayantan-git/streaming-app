@@ -115,14 +115,11 @@ class CineDriveViewModel(
     private val _pendingWriteConsent = MutableStateFlow<PendingIntent?>(null)
     val pendingWriteConsent: StateFlow<PendingIntent?> = _pendingWriteConsent.asStateFlow()
 
-    private val _scanAllDrivePreference = MutableStateFlow(true)
-    val scanAllDrivePreference: StateFlow<Boolean> = _scanAllDrivePreference.asStateFlow()
-
     private val _folderStack = MutableStateFlow(
         listOf(
             FolderBreadcrumb(
                 DriveRepository.SERVER_ALL_DRIVE_ROOT_ID,
-                DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME
+                DriveRepository.TARGET_FOLDER_NAME
             )
         )
     )
@@ -147,8 +144,15 @@ class CineDriveViewModel(
 
     val serverConfig: StateFlow<ServerConfig?> = serverRepository.observeServerConfig()
         .onEach { cfg ->
-            if (cfg != null) {
-                _scanAllDrivePreference.value = cfg.scanAllDrive
+            if (cfg != null &&
+                !cfg.scanAllDrive &&
+                cfg.rootFolderId == DriveRepository.TARGET_FOLDER_ID &&
+                cfg.rootFolderName.isNotBlank() &&
+                _folderStack.value.size == 1
+            ) {
+                _folderStack.value = listOf(
+                    FolderBreadcrumb(DriveRepository.SERVER_ALL_DRIVE_ROOT_ID, cfg.rootFolderName)
+                )
             }
         }
         .catch { error ->
@@ -165,7 +169,15 @@ class CineDriveViewModel(
             initialValue = null
         )
 
-    private val serverVideos: StateFlow<List<DriveVideo>> = serverRepository.observeServerVideos()
+    private val serverVideos: StateFlow<List<DriveVideo>> = combine(
+        serverRepository.observeServerVideos(),
+        serverConfig
+    ) { videos, cfg ->
+        val matchesLockedFolder = cfg != null &&
+            !cfg.scanAllDrive &&
+            cfg.rootFolderId == DriveRepository.TARGET_FOLDER_ID
+        if (matchesLockedFolder) videos else emptyList()
+    }
         .onEach { _serverCatalogLoaded.value = true }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -182,7 +194,15 @@ class CineDriveViewModel(
             initialValue = emptyList()
         )
 
-    private val serverFolders: StateFlow<List<ServerFolder>> = serverRepository.observeServerFolders()
+    private val serverFolders: StateFlow<List<ServerFolder>> = combine(
+        serverRepository.observeServerFolders(),
+        serverConfig
+    ) { folders, cfg ->
+        val matchesLockedFolder = cfg != null &&
+            !cfg.scanAllDrive &&
+            cfg.rootFolderId == DriveRepository.TARGET_FOLDER_ID
+        if (matchesLockedFolder) folders else emptyList()
+    }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -407,20 +427,22 @@ class CineDriveViewModel(
         watchlistItems
     ) { lib, saved ->
         val videoMap = (lib as? LibraryFeedState.Ready)?.videos?.associateBy { it.id }.orEmpty()
-        saved.map { item ->
-            videoMap[item.driveFileId] ?: DriveVideo(
-                id = item.driveFileId,
-                rawName = item.title,
-                title = item.title,
-                mimeType = item.mimeType,
-                sizeBytes = item.sizeBytes,
-                thumbnailLink = item.thumbnailLink,
-                durationMs = item.durationMs,
-                width = 0,
-                height = 0,
-                modifiedTime = null,
-                parents = emptyList()
-            )
+        saved.mapNotNull { item ->
+            videoMap[item.driveFileId] ?: if (lib is LibraryFeedState.Loading) {
+                DriveVideo(
+                    id = item.driveFileId,
+                    rawName = item.title,
+                    title = item.title,
+                    mimeType = item.mimeType,
+                    sizeBytes = item.sizeBytes,
+                    thumbnailLink = item.thumbnailLink,
+                    durationMs = item.durationMs,
+                    width = 0,
+                    height = 0,
+                    modifiedTime = null,
+                    parents = emptyList()
+                )
+            } else null
         }
     }.stateIn(
         scope = viewModelScope,
@@ -478,7 +500,7 @@ class CineDriveViewModel(
                 is DriveAuthResult.Authorized -> {
                     _connectionState.value = DriveConnectionState.Connected
                     if (isServerAdmin) {
-                        syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = false)
+                        syncDriveToServer(context, showToast = false)
                     } else if (serverVideos.value.isEmpty()) {
                         loadPersonalDriveAndRoot(context)
                     }
@@ -499,7 +521,7 @@ class CineDriveViewModel(
                 is DriveAuthResult.Authorized -> {
                     _connectionState.value = DriveConnectionState.Connected
                     if (isServerAdmin) {
-                        syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+                        syncDriveToServer(context, showToast = true)
                     } else if (serverVideos.value.isEmpty()) {
                         loadPersonalDriveAndRoot(context)
                     }
@@ -559,27 +581,13 @@ class CineDriveViewModel(
                 if (_connectionState.value !is DriveConnectionState.Connected) {
                     connectDrive(context)
                 } else {
-                    syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+                    syncDriveToServer(context, showToast = true)
                 }
             } else if (serverVideos.value.isNotEmpty()) {
-                _statusBanner.value = "Server stock synced (${serverVideos.value.size} videos)"
+                _statusBanner.value = "Folder stock synced (${serverVideos.value.size} videos)"
             } else {
                 loadPersonalDriveAndRoot(context)
             }
-        }
-    }
-
-    fun setServerScanAllDrive(allDrive: Boolean, context: Context) {
-        if (!isServerAdmin) return
-        _scanAllDrivePreference.value = allDrive
-        _folderStack.value = listOf(
-            FolderBreadcrumb(
-                DriveRepository.SERVER_ALL_DRIVE_ROOT_ID,
-                if (allDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
-            )
-        )
-        viewModelScope.launch {
-            syncDriveToServer(context, scanAllDrive = allDrive, showToast = true)
         }
     }
 
@@ -589,7 +597,7 @@ class CineDriveViewModel(
             if (_connectionState.value !is DriveConnectionState.Connected) {
                 connectDrive(context)
             } else {
-                syncDriveToServer(context, scanAllDrive = _scanAllDrivePreference.value, showToast = true)
+                syncDriveToServer(context, showToast = true)
             }
         }
     }
@@ -616,39 +624,34 @@ class CineDriveViewModel(
 
     private suspend fun performMakeAllStreamable(context: Context) {
         _isMakingStreamable.value = true
-        val scanAll = _scanAllDrivePreference.value
-        val rootId = if (scanAll) DriveRepository.SERVER_ALL_DRIVE_ROOT_ID else DriveRepository.TARGET_FOLDER_ID
-        val rootName = if (scanAll) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
         val scanResult = driveRepository.fetchAllDriveCatalog(
-            scanAllDrive = scanAll,
-            rootFolderId = rootId,
-            rootFolderName = rootName
+            scanAllDrive = false,
+            rootFolderId = DriveRepository.TARGET_FOLDER_ID,
+            rootFolderName = DriveRepository.TARGET_FOLDER_NAME
         )
         scanResult.fold(
             onSuccess = { scan ->
                 val targetIds = buildList {
-                    if (!scan.scanAllDrive && scan.rootFolderId != DriveRepository.SERVER_ALL_DRIVE_ROOT_ID) {
-                        add(scan.rootFolderId)
-                    }
+                    add(DriveRepository.TARGET_FOLDER_ID)
+                    addAll(scan.folders.map { it.folderId })
                     addAll(scan.videos.filter { !it.publicStreamable }.map { it.id })
-                }
-                if (targetIds.isEmpty()) {
-                    serverRepository.publishServerCatalog(scan)
-                    _statusBanner.value = "All ${scan.videos.size} stock videos are already streamable!"
-                } else {
-                    driveRepository.makeFilesAnyoneReadable(targetIds).fold(
-                        onSuccess = { sharedCount ->
-                            syncDriveToServer(context, scanAllDrive = scanAll, showToast = false)
-                            _statusBanner.value = "Enabled cross-account streaming on $sharedCount items"
-                        },
-                        onFailure = { err ->
-                            _statusBanner.value = err.localizedMessage ?: "Failed to update Drive sharing permissions"
+                }.distinct()
+                driveRepository.makeFilesAnyoneReadable(targetIds).fold(
+                    onSuccess = { sharedCount ->
+                        syncDriveToServer(context, showToast = false)
+                        _statusBanner.value = if (sharedCount > 0) {
+                            "Shared this folder & $sharedCount items for other accounts"
+                        } else {
+                            "All ${scan.videos.size} folder videos are already streamable!"
                         }
-                    )
-                }
+                    },
+                    onFailure = { err ->
+                        _statusBanner.value = err.localizedMessage ?: "Failed to update Drive sharing permissions"
+                    }
+                )
             },
             onFailure = { err ->
-                _statusBanner.value = err.localizedMessage ?: "Unable to scan Drive for sharing"
+                _statusBanner.value = err.localizedMessage ?: "Unable to scan folder for sharing"
             }
         )
         _isMakingStreamable.value = false
@@ -656,22 +659,21 @@ class CineDriveViewModel(
 
     private suspend fun syncDriveToServer(
         context: Context,
-        scanAllDrive: Boolean,
         showToast: Boolean
     ) {
         _isServerSyncing.value = true
-        val rootId = if (scanAllDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_ID else DriveRepository.TARGET_FOLDER_ID
-        val rootName = if (scanAllDrive) DriveRepository.SERVER_ALL_DRIVE_ROOT_NAME else DriveRepository.TARGET_FOLDER_NAME
+        val rootId = DriveRepository.TARGET_FOLDER_ID
+        val rootName = DriveRepository.TARGET_FOLDER_NAME
 
         var result = driveRepository.fetchAllDriveCatalog(
-            scanAllDrive = scanAllDrive,
+            scanAllDrive = false,
             rootFolderId = rootId,
             rootFolderName = rootName
         )
         if (result.exceptionOrNull() is DriveAuthExpiredException) {
             if (ensureFreshAccessToken(context) != null) {
                 result = driveRepository.fetchAllDriveCatalog(
-                    scanAllDrive = scanAllDrive,
+                    scanAllDrive = false,
                     rootFolderId = rootId,
                     rootFolderName = rootName
                 )
@@ -686,16 +688,16 @@ class CineDriveViewModel(
                 serverRepository.publishServerCatalog(scan).fold(
                     onSuccess = { cfg ->
                         if (showToast) {
-                            _statusBanner.value = "Server updated: ${cfg.videoCount} videos in stock"
+                            _statusBanner.value = "Folder updated: ${cfg.videoCount} videos in stock"
                         }
                     },
                     onFailure = { err ->
-                        _statusBanner.value = err.localizedMessage ?: "Failed to publish server catalog"
+                        _statusBanner.value = err.localizedMessage ?: "Failed to publish folder catalog"
                     }
                 )
             },
             onFailure = { err ->
-                val message = err.localizedMessage ?: "Unable to scan Google Drive"
+                val message = err.localizedMessage ?: "Unable to scan target Drive folder"
                 _personalError.value = message
                 if (showToast) {
                     _statusBanner.value = message
